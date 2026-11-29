@@ -209,7 +209,9 @@ grenade key) is applied to exactly one step. The 0.1 s cap stops a frozen tab fr
   shakes briefly on shots and blasts, clamps to the map, and zooms in on short phone screens
   (view height = screen height × 1.08, between 420 and 680 world px).
 - **Quality governor**: if FPS stays under 50 for 3 s, it lowers resolution, then particles, then
-  parallax layers; it steps back up after 10 s above 58.
+  parallax layers; it steps back up after 10 s above 58. It only judges a running game (menus are
+  capped at 30 fps) and remembers its level for the next visit. A first visit on a device with 4 GB
+  of memory or less starts at 1× resolution.
 
 ---
 
@@ -557,9 +559,10 @@ Hard ~2–4 s to kill them (an aimbot would need under 1 s).
   hide when the mode doesn't use them.
 - Fullscreen on start where supported, screen wake lock during matches, safe-area insets,
   installable web app manifest.
-- **Emotes** (`emote_ev` event + Pixi sprites): eight Hinglish stickers behind the button beside
-  the leaderboard (or `Q`). The picker drops down from the button, opens only when the player asks
-  for it, and accepts a second finger while the sticks are held. The server echoes the emote to the
+- **Emotes** (`emote_ev` event + Pixi sprites): eight Hinglish stickers on a wheel behind the
+  button beside the leaderboard (or `Q`). Hold the button, slide toward a sticker and let go; a
+  quick tap opens the wheel for tapping instead. It works with a second finger while the sticks are
+  held. The server echoes the emote to the
   room; clients draw it above the sender and follow them while they are alive. While dead, the emote
   stays at the exact death spot, where the camera is also held for the whole 5 s respawn. The local
   client draws its own emote immediately, then reconciles with the server echo.
@@ -656,6 +659,8 @@ npm run deploy         # typecheck, tests, generate bindings, publish module, bu
   with a private key in their browser (`scripts/move-data.mjs`, `registerTransfer`).
 - Schema changes must migrate in place: `profile` and `season_board` are permanent, so never pass
   `--delete-data` to production. Add new tables, or add columns at the end of a table with `.default()`.
+- Android: `android/` is the Google Play app, a Trusted Web Activity that opens the site in Chrome,
+  so web deploys update it too. `android/README.md` has the build and release steps.
 
 ---
 
@@ -709,7 +714,7 @@ limited by distance (light in fibre covers ~200 km per millisecond, plus routing
 ### General
 
 **Q: What is your project?**
-A real-time multiplayer jetpack shooter in the browser for up to 8 players, free-for-all or
+A real-time multiplayer jetpack shooter in the browser for up to 12 players, free-for-all or
 teams, with CPU opponents. Client in TypeScript with PixiJS; server is a SpacetimeDB module; the
 physics and rules code is shared by both.
 
@@ -908,7 +913,7 @@ Maps (players by id), a ring buffer of typed arrays (snapshots), object pools (p
 tracers), a 1D `Uint8Array` for the tile grid, arrays for position history on the server.
 
 **Q: Time complexity of a shot?**
-DDA is O(tiles crossed) (at most range/32 ≈ 75 for the sniper); the slab test is O(players) (≤ 8);
+DDA is O(tiles crossed) (at most range/32 ≈ 75 for the sniper); the slab test is O(players) (≤ 12);
 a shotgun repeats this for 7 pellets.
 
 **Q: Where are the constants?**

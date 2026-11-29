@@ -16,6 +16,7 @@ import {
   JET_ACCEL,
   JET_DAMPING,
   JET_MAX_UP,
+  KNIFE_LUNGE,
   MAX_FALL,
   MAX_IMPULSE_SPEED_UP,
   MAX_IMPULSE_SPEED_X,
@@ -232,6 +233,17 @@ export function isStandingOn(map: GameMap, x: number, y: number, dropThrough = f
 }
 
 /** Add an external impulse (recoil, knockback, lunge), respecting the speed caps. */
+/**
+ * The knife lunge: brings the body up to lunge speed along the aim, but never past what it already
+ * has. Adding the impulse instead let repeated swings stack into a speed boost.
+ */
+export function lunge(b: PlayerBody, angle: number): void {
+  const want = (v: number, target: number) => (target > 0 ? Math.max(v, target) : target < 0 ? Math.min(v, target) : v);
+  b.vx = want(b.vx, Math.cos(angle) * KNIFE_LUNGE);
+  b.vy = want(b.vy, Math.sin(angle) * KNIFE_LUNGE * 0.5);
+  if (Math.sin(angle) < 0) b.grounded = false;
+}
+
 export function applyImpulse(b: PlayerBody, ix: number, iy: number): void {
   b.vx = clamp(b.vx + ix, -MAX_IMPULSE_SPEED_X, MAX_IMPULSE_SPEED_X);
   b.vy = clamp(b.vy + iy, -MAX_IMPULSE_SPEED_UP, MAX_FALL);

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { GRENADE_KNOCKBACK, KNIFE_LUNGE, RUN_SPEED, TILE } from './config';
 import { RIG7, spawnWorldPos } from './map';
-import { type MoveInput, applyImpulse, makeBody, stepPlayer } from './physics';
+import { type MoveInput, applyImpulse, lunge, makeBody, stepPlayer } from './physics';
 import { addBoost, freshMoveCredit, isPathClear, spendMove, validateMove } from './validate';
 
 const SIM_DT = 1 / 60;
@@ -40,11 +40,7 @@ function honestRun(seed: number, seconds: number, runMul = 1): number {
       applyImpulse(b, Math.cos(a) * 540, Math.sin(a) * 540);
       pendingBoost += 540;
     }
-    if (rand() < 0.01) { // knife lunge
-      const a = rand() * Math.PI * 2;
-      applyImpulse(b, Math.cos(a) * KNIFE_LUNGE, Math.sin(a) * KNIFE_LUNGE * 0.5);
-      pendingBoost += KNIFE_LUNGE;
-    }
+    if (rand() < 0.01) lunge(b, rand() * Math.PI * 2); // knife lunge: no extra allowance
     if (rand() < 0.004) { // blast
       const a = rand() * Math.PI * 2;
       applyImpulse(b, Math.cos(a) * GRENADE_KNOCKBACK, Math.sin(a) * GRENADE_KNOCKBACK - GRENADE_KNOCKBACK * 0.25);
@@ -63,6 +59,20 @@ function honestRun(seed: number, seconds: number, runMul = 1): number {
   }
   return rejected;
 }
+
+describe('knife lunge', () => {
+  it('swinging over and over never builds speed', () => {
+    const b = makeBody(0, 0);
+    b.vx = 150;
+    for (let i = 0; i < 20; i++) lunge(b, 0);
+    expect(b.vx).toBe(KNIFE_LUNGE);
+    b.vx = 600; // already faster (a blast): the lunge does not slow or speed it
+    lunge(b, 0);
+    expect(b.vx).toBe(600);
+    lunge(b, Math.PI); // turning around: lunge speed the other way, nothing more
+    expect(b.vx).toBe(-KNIFE_LUNGE);
+  });
+});
 
 describe('movement budget', () => {
   it('never rejects honest physics, including recoil, lunges and blasts', () => {

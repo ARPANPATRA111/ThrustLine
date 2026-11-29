@@ -22,8 +22,11 @@ import { ACTIONS, DEFAULT_KEYS, Input, keyLabel, type Action } from './game/inpu
 import { Hud, escapeHtml, pingClass, rankPlayers } from './ui/hud';
 import { TouchControls } from './ui/touch';
 import { LobbyView } from './ui/lobby';
+import { EmoteWheel } from './ui/emotewheel';
 import { randomCallsign, setupHowTo } from './ui/howto';
 import { loadSettings, saveSettings, type Quality } from './ui/settings';
+import { installGuards, reportError, resetFatal, setErrorSink } from './ui/guard';
+import { Social } from './ui/social';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -63,13 +66,34 @@ function showOverlay(id: string, on: boolean): void {
   $(id).classList.toggle('hidden', !on);
 }
 
-export function toast(msg: string, kind: 'error' | 'info' = 'error'): void {
+export function toast(msg: string, kind: 'error' | 'info' = 'error', action?: { label: string; run: () => void }): void {
   const el = document.createElement('div');
   el.className = `toast ${kind === 'info' ? 'info' : ''}`;
   el.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'btn primary sm';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { el.remove(); action.run(); });
+    el.appendChild(b);
+  }
   $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => el.remove(), action ? 10000 : 3500);
 }
+
+/** The recovery panel: shown when the game keeps failing, or the graphics device was lost. */
+function showCrash(message: string): void {
+  const el = document.getElementById('ov-crash');
+  if (!el) return;
+  document.getElementById('crash-msg')!.textContent = message;
+  el.classList.remove('hidden');
+}
+installGuards(() => showCrash('Something keeps going wrong on this device. Reloading usually fixes it, and you will rejoin your room.'));
+document.getElementById('btn-crash-reload')?.addEventListener('click', () => location.reload());
+document.getElementById('btn-crash-continue')?.addEventListener('click', () => {
+  resetFatal();
+  document.getElementById('ov-crash')?.classList.add('hidden');
+});
 
 async function boot(): Promise<void> {
   const setProgress = (f: number, text?: string) => {
@@ -97,6 +121,13 @@ async function boot(): Promise<void> {
     height: window.innerHeight,
   });
   $('stage').appendChild(app.canvas);
+  // Phones drop the GPU context under memory pressure; give it a moment to come back.
+  app.canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    reportError('webgl', 'context lost');
+    const lost = setTimeout(() => showCrash('The graphics were reset by your device. Reload to keep playing.'), 4000);
+    app.canvas.addEventListener('webglcontextrestored', () => clearTimeout(lost), { once: true });
+  });
   console.info(`[thrustline] renderer: ${app.renderer.name}`);
   setProgress(0.1, 'Generating sprites…');
   await nextFrame();
@@ -160,15 +191,37 @@ async function boot(): Promise<void> {
   };
 
   // ---------------------------------------------------------------- emotes
-  const emoteBar = $('emote-bar');
   const emoteDock = $('emote-dock');
-  emoteBar.innerHTML = C.EMOTES.map((label, i) => {
-    const text = escapeHtml(label);
-    return `<button type="button" data-emote="${i}" role="menuitem" aria-label="${text}" title="${text}"><img src="${stickerDataURL(i)}" alt="" draggable="false"></button>`;
-  }).join('');
+  let myLevel = 1;
+  const sendEmote = (index: number): void => {
+    if (myRoom()?.state !== 1) return;
+    if (myLevel < C.STICKER_LEVELS[index]) {
+      toast(`Reach level ${C.STICKER_LEVELS[index]} to unlock that sticker`, 'info');
+      return;
+    }
+    audio.play('click');
+    game.localEmote(index); // instant locally; the server echo reaches everyone else
+    void call(net.conn?.reducers.emote({ emote: index }));
+  };
+  const wheel = new EmoteWheel($('emote-bar'), $('btn-emote'), C.EMOTES, C.EMOTES.map((_, i) => stickerDataURL(i)), {
+    send: sendEmote,
+    locked: (i) => myLevel < C.STICKER_LEVELS[i],
+    click: () => audio.play('click'),
+  });
+  const chatWheel = new EmoteWheel($('chat-wheel'), $('btn-chat'), C.QUICK_CHAT, null, {
+    send: (line) => {
+      if (!myRoom()) return;
+      audio.play('click');
+      game.localChat(line);
+      void call(net.conn?.reducers.quickChat({ line }));
+    },
+    locked: () => false,
+    click: () => audio.play('click'),
+  });
   const setEmoteOpen = (open: boolean): void => {
-    emoteBar.classList.toggle('hidden', !open);
-    $('btn-emote').classList.toggle('on', open);
+    if (open) return;
+    wheel.close();
+    chatWheel.close();
   };
   /** The emote button lives beside the mini leaderboard, wherever that ends up on this screen. */
   function placeEmoteDock(): void {
@@ -180,61 +233,25 @@ async function boot(): Promise<void> {
   }
   window.addEventListener('resize', placeEmoteDock);
   new ResizeObserver(placeEmoteDock).observe($('mini-board'));
-  let myLevel = 1;
   /** Dim the stickers this player has not earned yet. */
   const paintStickerLocks = (): void => {
-    emoteBar.querySelectorAll<HTMLButtonElement>('button[data-emote]').forEach((b) => {
-      const need = C.STICKER_LEVELS[Number(b.dataset.emote)];
-      b.classList.toggle('locked', myLevel < need);
-      b.title = myLevel < need ? `Reach level ${need} to unlock` : b.getAttribute('aria-label') ?? '';
-    });
+    wheel.paintLocks((i) => (myLevel < C.STICKER_LEVELS[i] ? `Reach level ${C.STICKER_LEVELS[i]} to unlock` : C.EMOTES[i]));
   };
   paintStickerLocks();
-  const sendEmote = (index: number): void => {
-    if (myRoom()?.state !== 1) return;
-    if (myLevel < C.STICKER_LEVELS[index]) {
-      toast(`Reach level ${C.STICKER_LEVELS[index]} to unlock that sticker`, 'info');
-      return;
-    }
-    audio.play('click');
-    game.localEmote(index); // instant locally; the server echo reaches everyone else
-    void call(net.conn?.reducers.emote({ emote: index }));
-    setEmoteOpen(false);
-  };
-  /**
-   * Fire on pointerdown, not click: a finger already holding a stick must not delay or swallow
-   * the tap (multi-touch), and the picker should react the instant it is touched. Keyboard
-   * activation still arrives as a click with `detail === 0`.
-   */
-  const press = (fn: () => void) => (e: Event): void => {
-    if (e.type === 'pointerdown') {
-      const pe = e as PointerEvent;
-      if (pe.pointerType === 'mouse' && pe.button !== 0) return;
-      e.preventDefault();
-      fn();
-    } else if ((e as MouseEvent).detail === 0) {
-      fn(); // keyboard Enter/Space
-    }
-  };
-  const toggleEmote = (): void => {
-    if (emoteDock.classList.contains('hidden')) return;
-    audio.play('click');
-    setEmoteOpen(emoteBar.classList.contains('hidden'));
-  };
-  const emoteBtn = $('btn-emote');
-  emoteBtn.addEventListener('pointerdown', press(toggleEmote));
-  emoteBtn.addEventListener('click', press(toggleEmote));
-  emoteBar.addEventListener('pointerdown', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-emote]');
-    if (!b) return;
-    e.preventDefault();
-    sendEmote(Number(b.dataset.emote));
+
+  const social = new Social({
+    net,
+    settings,
+    toast,
+    call,
+    click: () => audio.play('click'),
+    level: () => myLevel,
+    inviteRoom: () => { const r = myRoom(); return r && !r.quick && !watching ? r.code : null; },
+    join: (code) => join(code),
   });
-  emoteBar.addEventListener('click', (e) => {
-    if ((e as MouseEvent).detail !== 0) return; // pointer taps are handled above
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-emote]');
-    if (b) sendEmote(Number(b.dataset.emote));
-  });
+  $('train-hint').classList.toggle('hidden', settings.trained);
+  // The first unexpected error of each kind reaches the moderators too (see the privacy policy).
+  setErrorSink((place, message) => void net.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
 
   // ---------------------------------------------------------------- profile and season
   function renderProfile(p: Profile): void {
@@ -246,6 +263,8 @@ async function boot(): Promise<void> {
     $('profile-chip').title = `${p.xp} XP · ${p.wins} wins · ${p.kills} kills · best round ${p.bestKills} kills`;
     $('profile-chip').classList.remove('hidden');
     paintStickerLocks();
+    social.renderTrails();
+    $('train-hint').classList.toggle('hidden', settings.trained || p.rounds > 0);
   }
   let boardRows: SeasonBoard[] = [];
   function renderSeason(): void {
@@ -255,7 +274,7 @@ async function boot(): Promise<void> {
     $('season-empty').classList.toggle('hidden', rows.length > 0);
     $('season-table').classList.toggle('hidden', rows.length === 0);
     $('season-body').innerHTML = rows.map((r, i) => {
-      const me = r.identity.toHexString() === net.myKey ? ' class="me"' : '';
+      const me = r.identity.toHexString() === net.ownerKey ? ' class="me"' : '';
       return `<tr${me}><td><span class="rank r${i + 1}">${i + 1}</span></td><td>${escapeHtml(r.name)}</td><td class="num">${r.level}</td><td class="num">${r.score}</td></tr>`;
     }).join('');
   }
@@ -268,6 +287,8 @@ async function boot(): Promise<void> {
       void call(net.conn?.reducers.kickPlayer({ target })).then((ok) => { if (ok && bot) game.bots.remove(bot); });
     },
     moveTeam: (target) => void call(net.conn?.reducers.movePlayerTeam({ target })),
+    friend: (target, name) => social.addFriend(target, name),
+    isFriend: (key) => social.isFriend(key),
     click: () => audio.play('click'),
   });
 
@@ -282,13 +303,25 @@ async function boot(): Promise<void> {
       if (s === 'connected') time.start();
     },
     reconnected: () => void rejoinSaved(),
+    chat: (e) => game.onChat(e),
+    invite: (e) => social.onInvite(e),
+    friends: (rows) => { social.setFriends(rows); queueRoute(); },
+    challenge: (c, old) => social.onChallenge(c, old),
+    owner: () => {
+      // Linked or unlinked: the level, stickers and trails now follow another profile.
+      const pf = net.owner ? net.conn?.db.profile.identity.find(net.owner) : undefined;
+      if (pf) renderProfile(pf);
+      else { myLevel = 1; $('pf-level').textContent = 'LV 1'; $('pf-fill').style.transform = 'scaleX(0)'; paintStickerLocks(); }
+      renderSeason();
+      social.renderDevices();
+    },
     kicked: (e) => {
-      toast(`The host removed you from room ${e.roomCode}`);
+      toast(e.reason || `The host removed you from room ${e.roomCode}`);
       leaveLocal(false);
     },
     pong: (e) => time.onPong(e.clientMs, e.serverMicros),
     profile: (p, old) => {
-      if (p.identity.toHexString() !== net.myKey) return;
+      if (p.identity.toHexString() !== net.ownerKey) return;
       const was = myLevel;
       renderProfile(p);
       if (old && p.xp > old.xp) toast(`+${p.xp - old.xp} XP`, 'info');
@@ -364,7 +397,10 @@ async function boot(): Promise<void> {
   }
 
   function leaveLocal(callServer: boolean): void {
-    if (callServer) void net.conn?.reducers.leaveRoom({}).catch(() => {});
+    if (callServer && !watching) void net.conn?.reducers.leaveRoom({}).catch(() => {});
+    watching = null;
+    training = null;
+    document.body.classList.remove('spectating');
     Net.savedRoom = null;
     myRoomId = null;
     boardHtml = '';
@@ -414,6 +450,10 @@ async function boot(): Promise<void> {
     const me = myRow();
     // Dev rooms allow teleporting, so nobody should join one without knowing.
     document.body.classList.toggle('dev-room', !!room?.dev);
+    if (watching !== null && room && room.id === watching && (!me || me.roomId !== room.id)) {
+      routeSpectator(room);
+      return;
+    }
     if (!room || !me || me.roomId !== room.id) {
       showScreen('scr-home');
       for (const id of ['scr-respawn', 'scr-loadout', 'scr-board', 'scr-menu']) showOverlay(id, false);
@@ -438,6 +478,8 @@ async function boot(): Promise<void> {
       wasDead = false;
       renderLobby(room);
       checkRotate();
+      if (training === 'setup' && isHost()) void setUpTraining(room);
+      if (regroup.length && isHost()) void sendRegroupInvites(room);
       return;
     }
     showScreen('scr-game');
@@ -450,7 +492,8 @@ async function boot(): Promise<void> {
     const choosing = room.state === 3;
     const dead = !me.alive && !ended && !choosing;
     input.enabled = !ended && !choosing && !menuOpen;
-    showOverlay('scr-respawn', dead && !menuOpen);
+    showOverlay('scr-respawn', dead && !menuOpen && !game.inKillcam);
+    $('btn-skip-killcam').classList.toggle('hidden', !game.inKillcam);
     showOverlay('scr-loadout', choosing && !menuOpen);
     if (choosing) renderLoadout(me, room);
     // Emotes are for the match only; the dock stays above the respawn overlay while dead.
@@ -467,12 +510,129 @@ async function boot(): Promise<void> {
     placeEmoteDock();
     checkRotate();
     fillQuickRoom(room);
+    $('training').classList.toggle('hidden', training !== 'on' || ended);
   }
+
+  // ---------------------------------------------------------------- spectating
+  /** The room being watched without a seat in it. */
+  let watching: bigint | null = null;
+  function routeSpectator(room: Room): void {
+    document.body.classList.add('spectating');
+    $('emote-dock').classList.add('hidden');
+    input.enabled = false;
+    for (const id of ['scr-respawn', 'scr-loadout', 'scr-menu']) showOverlay(id, false);
+    if (room.state === 0 || room.state === 3) {
+      game.stop();
+      game.setAttract(true);
+    } else {
+      game.start();
+    }
+    showScreen('scr-game');
+    touch.show(false);
+    game.spectating = true;
+    const target = game.spectateTargets().find((t) => t.key === game.spectateKey);
+    $('spec-name').textContent = room.state === 1 ? target?.name ?? 'Waiting for players' : room.state === 2 ? 'Round over' : 'Waiting for the round to start';
+    showOverlay('scr-board', room.state === 2 || boardHeld);
+    if (room.state === 2 || boardHeld) renderBoard(room.state === 2);
+  }
+  const cycleSpectate = (step: number) => {
+    const list = game.spectateTargets();
+    if (!list.length) return;
+    const i = list.findIndex((t) => t.key === game.spectateKey);
+    game.spectateKey = list[(i + step + list.length) % list.length].key;
+    audio.play('click');
+    queueRoute();
+  };
+  $('btn-spec-prev').addEventListener('click', () => cycleSpectate(-1));
+  $('btn-spec-next').addEventListener('click', () => cycleSpectate(1));
+  $('btn-spec-leave').addEventListener('click', () => leaveLocal(false));
+  $('btn-watch').addEventListener('click', async () => {
+    const code = inCode.value.trim().toUpperCase();
+    audio.play('click');
+    if (code.length !== 4) { toast('Enter the 4-letter room code to watch'); return; }
+    const room = await net.findRoom(code);
+    if (!room) { toast('Room not found'); return; }
+    game.clear();
+    watching = room.id;
+    myRoomId = room.id;
+    net.subscribeRoom(room.id);
+    game.setRoom(room);
+    queueRoute();
+  });
+  setInterval(() => { if (watching !== null) queueRoute(); }, 500);
+
+  // ---------------------------------------------------------------- killcam
+  game.onKillcamChange = () => queueRoute();
+  $('btn-skip-killcam').addEventListener('click', () => { game.skipKillcam(); queueRoute(); });
+
+  // ---------------------------------------------------------------- training
+  /** 'setup' while the room is being prepared, 'on' while the checklist runs. */
+  let training: 'setup' | 'on' | null = null;
+  const TRAIN_STEPS: [keyof typeof game.did | 'kill', string][] = [
+    ['moved', 'Move left and right'],
+    ['flew', 'Hold jet to fly'],
+    ['fired', 'Fire your gun'],
+    ['threw', 'Throw a grenade'],
+    ['knifed', 'Swing your knife'],
+    ['kill', 'Take down a CPU'],
+  ];
+  const startTraining = async () => {
+    audio.play('click');
+    settings.trained = true;
+    saveSettings(settings);
+    $('train-hint').classList.add('hidden');
+    saveName();
+    training = 'setup';
+    game.did = { moved: false, flew: false, fired: false, threw: false, knifed: false };
+    if (!(await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: 180, dev: false })))) training = null;
+  };
+  $('btn-training').addEventListener('click', () => void startTraining());
+  $('btn-train-hint').addEventListener('click', () => void startTraining());
+  async function setUpTraining(room: Room): Promise<void> {
+    training = 'on';
+    await call(net.conn?.reducers.updateRoomSettings({ mode: C.MODE_ARMS, roundSec: 180, teams: false, rules: { ...room.rules, botSkill: C.BOT_EASY }, match: { ...room.match, objective: C.OBJECTIVE_KILLS } }));
+    try {
+      await Promise.all([game.bots.add(room.code), game.bots.add(room.code)]);
+    } catch (e) { toast(errorText(e)); }
+    await call(net.conn?.reducers.startRound({}));
+  }
+  let trainingDone = false;
+  setInterval(() => {
+    if (training !== 'on') return;
+    const me = myRow();
+    const done = (k: string) => (k === 'kill' ? (me?.kills ?? 0) > 0 : game.did[k as keyof typeof game.did]);
+    $('training').innerHTML = TRAIN_STEPS.map(([k, text]) => `<li class="${done(k) ? 'ok' : ''}">${text}</li>`).join('');
+    if (!trainingDone && TRAIN_STEPS.every(([k]) => done(k))) {
+      trainingDone = true;
+      audio.play('sting', 0.6);
+      toast('Training complete. Try Quick Play next!', 'info');
+    }
+  }, 300);
+
+  // ---------------------------------------------------------------- play again with this group
+  /** People from the last Quick Play round, invited into the next room this player creates. */
+  let regroup: Player[] = [];
+  async function sendRegroupInvites(room: Room): Promise<void> {
+    const list = regroup;
+    regroup = [];
+    for (const p of list) {
+      await call(net.conn?.reducers.invitePlayer({ target: p.identity }));
+      await new Promise((r) => setTimeout(r, (C.INVITE_COOLDOWN_SEC + 0.1) * 1000));
+    }
+    if (list.length) toast(`Invited ${list.length} player${list.length === 1 ? '' : 's'} to room ${room.code}`, 'info');
+  }
+  $('btn-regroup').addEventListener('click', async () => {
+    audio.play('click');
+    regroup = roomPlayers().filter((p) => !p.isBot && p.identity.toHexString() !== net.myKey);
+    leaveLocal(true);
+    await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
+  });
 
   /** Quick Play: the host's tab keeps the room lively with CPU players, and gives them up to humans. */
   let fillingRoom = false;
   function fillQuickRoom(room: Room): void {
     if (!room.quick || !isHost() || fillingRoom) return;
+    game.bots.warm();
     const total = roomPlayers().length;
     if (total < C.QUICK_MIN_PLAYERS) {
       fillingRoom = true;
@@ -488,15 +648,18 @@ async function boot(): Promise<void> {
   // ---------------------------------------------------------------- lobby
   function renderLobby(room: Room): void {
     const players = roomPlayers().sort((a, b) => (a.joinedAt.microsSinceUnixEpoch < b.joinedAt.microsSinceUnixEpoch ? -1 : 1));
-    lobby.render(room, players, net.myKey, isHost(), crownURL);
     const host = isHost();
+    if (host) game.bots.warm();
+    lobby.render(room, players, net.myKey, host, crownURL, host ? game.bots.joining : 0);
     $('btn-start').classList.toggle('hidden', !host);
     $('bot-row').classList.toggle('hidden', !host);
     $('btn-rmbot').classList.toggle('hidden', game.bots.count === 0);
-    $<HTMLButtonElement>('btn-addbot').disabled = players.length + (game.bots.count - game.bots.bots.length) >= C.MAX_PLAYERS;
+    $<HTMLButtonElement>('btn-addbot').disabled = players.length + game.bots.joining >= C.MAX_PLAYERS;
     $('lobby-wait').classList.toggle('hidden', host);
     $('btn-switch-team').classList.toggle('hidden', !room.teams);
+    $('btn-invite-friends').classList.toggle('hidden', room.quick);
   }
+  $('btn-invite-friends').addEventListener('click', () => { audio.play('click'); social.open('friends'); });
 
   // ---------------------------------------------------------------- respawn overlay
   function renderRespawn(me: Player, room: Room): void {
@@ -532,6 +695,7 @@ async function boot(): Promise<void> {
   function restoreLoadout(): void {
     const me = myRow();
     if (!me || !net.conn) return;
+    social.sendTrail();
     if (PRIMARIES.includes(settings.primary) && me.primary !== settings.primary) void net.conn.reducers.choosePrimary({ weapon: settings.primary }).catch(() => {});
     if (GRENADES[settings.nade] && me.nade !== settings.nade) void net.conn.reducers.chooseGrenade({ kind: settings.nade }).catch(() => {});
   }
@@ -612,7 +776,9 @@ async function boot(): Promise<void> {
       const me = p.identity.toHexString() === net.myKey ? ' class="me"' : '';
       const ping = p.isBot ? '<span class="cpu-tag">CPU</span>' : !p.connected ? '<span class="lost-tag">LOST</span>' : p.pingMs ? `<span class="ping ${pingClass(p.pingMs)}">${p.pingMs}</span>` : '–';
       const rank = teams ? ranked.filter((q, j) => j <= i && q.team === p.team).length : i + 1;
-      return `<tr${me}><td><span class="rank r${rank}">${rank}</span></td><td><span class="pn"><span class="avatar" style="width:12px;height:12px;border-radius:4px;background:${playerCss(p.colorIdx, teams ? p.team : 0)};color:${playerCss(p.colorIdx, teams ? p.team : 0)}"></span>${escapeHtml(p.name)}</span></td><td class="num">${p.score}</td><td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${ping}</td></tr>`;
+      const key = p.identity.toHexString();
+      const tools = p.isBot || key === net.myKey || watching ? '' : `<span class="row-tools">${social.isFriend(key) ? '' : `<button class="row-btn" data-act="friend" data-id="${key}" title="Add friend" aria-label="Add ${escapeHtml(p.name)} as a friend"><svg class="ic"><use href="#i-friend" /></svg></button>`}<button class="row-btn" data-act="report" data-id="${key}" title="Report" aria-label="Report ${escapeHtml(p.name)}"><svg class="ic"><use href="#i-flag" /></svg></button></span>`;
+      return `<tr${me}><td><span class="rank r${rank}">${rank}</span></td><td><span class="pn"><span class="avatar" style="width:12px;height:12px;border-radius:4px;background:${playerCss(p.colorIdx, teams ? p.team : 0)};color:${playerCss(p.colorIdx, teams ? p.team : 0)}"></span>${escapeHtml(p.name)}${tools}</span></td><td class="num">${p.score}</td><td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${ping}</td></tr>`;
     }).join('');
     if (boardRows !== boardHtml) {
       $('board-body').innerHTML = boardRows;
@@ -621,6 +787,8 @@ async function boot(): Promise<void> {
     $('end-actions').classList.toggle('hidden', !ended);
     $('btn-again').classList.toggle('hidden', !isHost() || !!room?.quick);
     $('btn-to-lobby').classList.toggle('hidden', !isHost() || !!room?.quick);
+    $('btn-regroup').classList.toggle('hidden', !room?.quick || !!watching || roomPlayers().filter((p) => !p.isBot).length < 2);
+    $('btn-end-leave').classList.toggle('hidden', !!watching);
     $('lobby-countdown').classList.toggle('hidden', !ended);
     updateCountdown();
   }
@@ -652,9 +820,19 @@ async function boot(): Promise<void> {
   input.onQuickEmote = (slot) => {
     if (!$('emote-dock').classList.contains('hidden')) sendEmote(settings.quickStickers[slot] ?? slot);
   };
+  $('board-body').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
+    const p = roomPlayers().find((q) => q.identity.toHexString() === b?.dataset.id);
+    if (!b || !p) return;
+    audio.play('click');
+    if (b.dataset.act === 'friend') social.addFriend(p.identity, p.name);
+    else social.report(p.identity, p.name);
+  });
+  input.onChat = () => {
+    if (!$('emote-dock').classList.contains('hidden')) chatWheel.toggle();
+  };
   input.onEmote = () => {
-    if ($('emote-dock').classList.contains('hidden')) return;
-    setEmoteOpen(emoteBar.classList.contains('hidden'));
+    if (!$('emote-dock').classList.contains('hidden')) wheel.toggle();
   };
   input.onDebug = () => {
     settings.showDebug = !settings.showDebug;
@@ -669,11 +847,11 @@ async function boot(): Promise<void> {
   $('btn-menu-howto').addEventListener('click', () => showOverlay('scr-howto', true));
   $('btn-settings').addEventListener('click', () => { audio.play('click'); showOverlay('scr-settings', true); });
   $('btn-howto').addEventListener('click', () => { audio.play('click'); showOverlay('scr-howto', true); });
-  $('btn-season').addEventListener('click', () => { audio.play('click'); renderSeason(); showOverlay('scr-season', true); });
+  $('btn-season').addEventListener('click', () => { audio.play('click'); renderSeason(); social.open('daily'); });
   $('btn-season-close').addEventListener('click', () => showOverlay('scr-season', false));
   $('btn-howto-close').addEventListener('click', () => showOverlay('scr-howto', false));
   $('btn-settings-close').addEventListener('click', () => showOverlay('scr-settings', false));
-  for (const id of ['scr-howto', 'scr-settings', 'scr-season']) {
+  for (const id of ['scr-howto', 'scr-settings', 'scr-season', 'scr-report']) {
     $(id).addEventListener('click', (e) => { if (e.target === $(id)) showOverlay(id, false); });
   }
   const bindRange = (id: string, key: 'master' | 'music' | 'sfx') => {
@@ -730,7 +908,7 @@ async function boot(): Promise<void> {
     $('key-binds').innerHTML = ACTIONS.map((a) => `<button type="button" class="bind" data-act="${a.id}"><span>${a.label}</span><kbd>${escapeHtml(l(k[a.id]))}</kbd></button>`).join('');
     $('key-hints').innerHTML =
       `<div class="kh-row"><kbd>${l(k.left)}${l(k.right)}</kbd> move <kbd>${l(k.jet)}</kbd> jet <kbd>LMB</kbd> fire <kbd>RMB</kbd> knife</div>` +
-      `<div class="kh-row"><kbd>${l(k.emote)}</kbd> emote <kbd>1-4</kbd> sticker <kbd>${l(k.fire)}</kbd> fire <kbd>${l(k.melee)}</kbd> knife <kbd>${l(k.grenade)}</kbd> nade <kbd>${l(k.swap)}</kbd> swap <kbd>${l(k.reload)}</kbd> reload</div>`;
+      `<div class="kh-row"><kbd>${l(k.emote)}</kbd> sticker <kbd>${l(k.chat)}</kbd> chat <kbd>1-4</kbd> quick sticker <kbd>${l(k.fire)}</kbd> fire <kbd>${l(k.melee)}</kbd> knife <kbd>${l(k.grenade)}</kbd> nade <kbd>${l(k.swap)}</kbd> swap <kbd>${l(k.reload)}</kbd> reload</div>`;
   }
   applyKeys();
   $('key-binds').addEventListener('click', (e) => {
@@ -813,12 +991,13 @@ async function boot(): Promise<void> {
   $('btn-switch-team').addEventListener('click', () => { audio.play('click'); void call(net.conn?.reducers.switchTeam({})); });
   $('btn-leave').addEventListener('click', () => leaveLocal(true));
   $('btn-end-leave').addEventListener('click', () => leaveLocal(true));
-  $('btn-addbot').addEventListener('click', async () => {
+  $('btn-addbot').addEventListener('click', () => {
     const room = myRoom();
-    if (!room) return;
+    if (!room || roomPlayers().length + game.bots.joining >= C.MAX_PLAYERS) return;
     audio.play('click');
-    try { await game.bots.add(room.code); } catch (e) { toast(errorText(e)); }
-    queueRoute();
+    const adding = game.bots.add(room.code);
+    queueRoute(); // the placeholder row appears now, not after the join
+    adding.catch((e) => toast(errorText(e))).finally(queueRoute);
   });
   $('btn-rmbot').addEventListener('click', () => { game.bots.removeOne(); queueRoute(); });
 
@@ -859,7 +1038,7 @@ async function boot(): Promise<void> {
   function catchUp(): void {
     const db = net.conn?.db;
     if (!db || !net.identity) return;
-    const pf = db.profile.identity.find(net.identity);
+    const pf = db.profile.identity.find(net.owner ?? net.identity);
     if (pf) renderProfile(pf);
     boardRows = [...db.seasonBoard.iter()];
     renderSeason();
@@ -895,7 +1074,8 @@ function nextFrame(): Promise<void> {
 }
 
 boot().catch((e) => {
-  console.error(e);
+  reportError('boot', e);
   const t = document.getElementById('load-text');
   if (t) t.textContent = `Failed to start: ${e instanceof Error ? e.message : e}`;
+  showCrash('THRUSTLINE could not start on this device. Check your connection and reload.');
 });

@@ -132,7 +132,7 @@ export const SCORE_TEAMKILL = -50;
 export const BOUNTY_STREAK = 3;
 
 // ---------- Round & rooms ----------
-export const MAX_PLAYERS = 8;
+export const MAX_PLAYERS = 12;
 /** After a round ends, everyone returns to the lobby automatically after this many seconds. */
 export const LOBBY_RETURN_SEC = 12;
 /** A dropped player keeps their slot and stats this long, so a phone can come back. */
@@ -141,7 +141,7 @@ export const RECONNECT_GRACE_DEV_SEC = 15;
 
 // ---------- Quick Play (public rooms that run on a loop, no lobby) ----------
 export const QUICK_ROUND_SEC = 180;
-export const QUICK_MAX_HUMANS = 6;
+export const QUICK_MAX_HUMANS = 10;
 /** The host's client tops the room up with CPU players to this many. */
 export const QUICK_MIN_PLAYERS = 4;
 
@@ -339,6 +339,40 @@ export const EMOTES = ['BHAI', 'OYE', 'JHAKAAS', 'BINDAAS', 'CHUP', 'DHAMAKA', '
 export const EMOTE_COOLDOWN_SEC = 0.6;
 /** How long an emote stays above the sender's head, in seconds. */
 export const EMOTE_SHOW_SEC = 2.6;
+
+// ---------- Quick chat ----------
+/** Short lines a player can call out mid-match; the index is what the server relays. */
+export const QUICK_CHAT = ['Help!', 'Attack!', 'Defend!', 'On my way', 'Nice shot!', 'Flag taken!', 'Thanks!', 'Good game'];
+
+// ---------- Jetpack trails (unlocked by level) ----------
+export const TRAILS = [
+  { name: 'Standard', level: 1, color: 0xffb35c },
+  { name: 'Ion', level: 2, color: 0x22d3ee },
+  { name: 'Toxic', level: 3, color: 0x7cff4f },
+  { name: 'Ember', level: 4, color: 0xff4d6d },
+  { name: 'Royal', level: 5, color: 0xa78bfa },
+  { name: 'Gold', level: 7, color: 0xffd54a },
+];
+
+// ---------- Reports ----------
+export const REPORT_REASONS = ['Cheating', 'Offensive name', 'Ruining the game'];
+/** How much a report adds to the anti-cheat score (see shared/anticheat.ts). */
+export const REPORT_WEIGHT = 8;
+export const REPORT_COOLDOWN_SEC = 10;
+
+// ---------- Friends and invites ----------
+export const FRIENDS_MAX = 50;
+export const INVITE_COOLDOWN_SEC = 1;
+
+// ---------- Progress codes (one player, several devices) ----------
+/** Letters and digits that cannot be mistaken for each other. 12 of them is about 59 bits. */
+export const LINK_CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const LINK_CODE_LEN = 12;
+export const LINK_COOLDOWN_SEC = 3;
+
+// ---------- Crash reports ----------
+export const ERROR_REPORTS_PER_HOUR = 20;
+export const ERROR_REPORTS_KEPT = 1000;
 
 // ---------- kill causes (weapon ids 0..6 are reused as causes) ----------
 export const CAUSE_ACID = 10;

@@ -5,8 +5,8 @@ import { BitmapText, Container, Sprite, type Texture } from 'pixi.js';
 import { FLAG_GROUNDED, FLAG_JETTING, PLAYER_H } from '@shared/config';
 import { FONT } from './font';
 
-export const PLAYER_COLORS = [0x22d3ee, 0xf472b6, 0xa3e635, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf, 0xe5e7eb];
-export const PLAYER_CSS = ['#22D3EE', '#F472B6', '#A3E635', '#FBBF24', '#A78BFA', '#FB7185', '#2DD4BF', '#E5E7EB'];
+export const PLAYER_COLORS = [0x22d3ee, 0xf472b6, 0xa3e635, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf, 0xe5e7eb, 0x60a5fa, 0xfb923c, 0x86efac, 0xc4a484];
+export const PLAYER_CSS = ['#22D3EE', '#F472B6', '#A3E635', '#FBBF24', '#A78BFA', '#FB7185', '#2DD4BF', '#E5E7EB', '#60A5FA', '#FB923C', '#86EFAC', '#C4A484'];
 /** Team colours (index = team: 1 red, 2 blue). */
 export const TEAM_COLORS = [0, 0xff4d5e, 0x3d8bff];
 export const TEAM_CSS = ['', '#FF4D5E', '#3D8BFF'];
@@ -22,7 +22,7 @@ export function playerCss(colorIdx: number, team: number): string {
 export const GOLD = 0xffd54a;
 
 /** Okabe-Ito colours, chosen to stay distinct under the common forms of colour blindness. */
-const CB_COLORS = [0x56b4e9, 0xe69f00, 0x009e73, 0xf0e442, 0x0072b2, 0xd55e00, 0xcc79a7, 0xe5e7eb];
+const CB_COLORS = [0x56b4e9, 0xe69f00, 0x009e73, 0xf0e442, 0x0072b2, 0xd55e00, 0xcc79a7, 0xe5e7eb, 0x999999, 0x882255, 0x44aa99, 0xddcc77];
 const DEFAULT_COLORS = [...PLAYER_COLORS];
 const DEFAULT_CSS = [...PLAYER_CSS];
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0').toUpperCase()}`;

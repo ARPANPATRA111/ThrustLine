@@ -142,7 +142,11 @@ test('the death screen recaps the kill and lets the player look around', async (
   await a.waitForTimeout(80);
   await a.mouse.up();
 
+  // The killcam replays the shot from Hunter's side first, then the respawn screen appears.
+  await expect(b.locator('#btn-skip-killcam')).toBeVisible({ timeout: 3000 });
+  await expect(b.locator('#scr-respawn')).toBeHidden();
   await b.waitForSelector('#scr-respawn:not(.hidden)', { timeout: 6000 });
+  await expect(b.locator('#btn-skip-killcam')).toBeHidden();
   await expect(b.locator('#killed-by')).toContainText('Eliminated by Hunter');
   await expect(b.locator('#kill-recap')).toContainText('sniper');
   await expect(b.locator('#kill-recap')).toContainText('100 HP left');

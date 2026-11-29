@@ -5,6 +5,8 @@
 // schedules, and everything else happens inside the 20 Hz `sync` reducer.
 import { schema, table, t, SenderError, type Infer, type InferSchema, type ReducerCtx } from 'spacetimedb/server';
 import { ScheduleAt, type Identity } from 'spacetimedb';
+import { SUSPECT_LIMIT, banMinutes, banText, decayScore, strikeWeight } from './shared/anticheat';
+import { CHALLENGES, type RoundStats, advance, dailyChallenges, dayOf } from './shared/challenges';
 import * as C from './shared/config';
 import { MAPS, MAP_H, MAP_W, inZone, PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_HEALTH, PICKUP_SHIELD, T_ACID, T_SOLID, boxTouchesTile, movesAround, restingY, spawnWorldPos, type TilePos } from './shared/map';
 import { GRENADES, NADE_EMP, NADE_IMPACT, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, PRIMARIES, allowedWeapons, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, grenadeDamage, isGun, isPrimary, nadeCooldownSec, nadeOptions, pickupActive } from './shared/weapons';
@@ -128,6 +130,8 @@ const player = table(
     nade: t.u8().default(0),
     /** Until when an EMP has their jetpack offline. */
     empUntilMicros: t.i64().default(0n),
+    /** Jetpack trail (see C.TRAILS), unlocked by level. */
+    trail: t.u8().default(0),
   },
 );
 
@@ -198,6 +202,120 @@ const throttle = table(
     lastRoomMicros: t.i64(),
     lastJoinMicros: t.i64(),
     lastPingMicros: t.i64(),
+  },
+);
+
+/**
+ * Anti-cheat: how suspicious each identity has looked lately (see shared/anticheat.ts). Private,
+ * so only the database owner can read it: `spacetime sql <db> "SELECT * FROM suspect"`.
+ */
+const suspect = table(
+  { name: 'suspect' },
+  {
+    identity: t.identity().primaryKey(),
+    name: t.string(),
+    score: t.f32(),
+    lastMicros: t.i64(),
+    strikes: t.u32(),
+    bans: t.u32(),
+    lastReason: t.string(),
+    /** Reports from other players. They add to the score but never suspend anyone alone. */
+    reports: t.u32().default(0),
+  },
+);
+/** Player reports, for the owner to review: `spacetime sql <db> "SELECT * FROM report"`. */
+const report = table(
+  { name: 'report' },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    reporter: t.identity().index('btree'),
+    target: t.identity(),
+    name: t.string(),
+    reason: t.u8(),
+    roomId: t.u64(),
+    roomCode: t.string(),
+    atMicros: t.i64(),
+  },
+);
+/** Short per-player cooldowns for the social reducers. */
+const cooldown = table(
+  { name: 'cooldown' },
+  {
+    identity: t.identity().primaryKey(),
+    reportMicros: t.i64(),
+    inviteMicros: t.i64(),
+    linkMicros: t.i64(),
+    errorWindowMicros: t.i64(),
+    errorCount: t.u32(),
+  },
+);
+/**
+ * A device playing with someone else's progress, after entering their progress code. Public so a
+ * device can find which profile is its own.
+ */
+const accountLink = table(
+  { name: 'account_link', public: true },
+  {
+    identity: t.identity().primaryKey(),
+    owner: t.identity().index('btree'),
+  },
+);
+/** The current progress code of each player. Private: the code is the only proof of ownership. */
+const linkCode = table(
+  { name: 'link_code' },
+  {
+    owner: t.identity().primaryKey(),
+    code: t.string().unique(),
+  },
+);
+/** Friends, saved per player. */
+const friend = table(
+  { name: 'friend', public: true },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    owner: t.identity().index('btree'),
+    friend: t.identity(),
+    name: t.string(),
+  },
+);
+/** Today's challenge progress per player (see shared/challenges.ts). */
+const challenge = table(
+  { name: 'challenge', public: true },
+  {
+    owner: t.identity().primaryKey(),
+    day: t.u32(),
+    progress: t.array(t.u32()),
+    done: t.array(t.bool()),
+  },
+);
+/** Errors sent in by players' browsers, newest kept. Private. */
+const clientError = table(
+  { name: 'client_error' },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    identity: t.identity(),
+    atMicros: t.i64(),
+    place: t.string(),
+    message: t.string(),
+    agent: t.string(),
+  },
+);
+/** Suspensions, automatic or added by the owner with `spacetime sql`. */
+const ban = table(
+  { name: 'ban' },
+  {
+    identity: t.identity().primaryKey(),
+    untilMicros: t.i64(),
+    reason: t.string(),
+  },
+);
+/** Removes a just-suspended player once the reducer that caught them has finished. */
+const banJob = table(
+  { name: 'ban_job' },
+  {
+    scheduledId: t.u64().primaryKey().autoInc(),
+    scheduledAt: t.scheduleAt(),
+    identity: t.identity(),
   },
 );
 
@@ -467,10 +585,20 @@ const pongEv = table(
   { name: 'pong_ev', public: true, event: true },
   { to: t.identity(), clientMs: t.f64(), serverMicros: t.i64() },
 );
-/** Tells a player they were removed by the host. */
+/** A room invite for one player. */
+const inviteEv = table(
+  { name: 'invite_ev', public: true, event: true },
+  { to: t.identity(), from: t.string(), roomCode: t.string() },
+);
+/** A quick-chat line. Team matches show it to the sender's team only. */
+const chatEv = table(
+  { name: 'chat_ev', public: true, event: true },
+  { roomId: t.u64(), identity: t.identity(), line: t.u8(), team: t.u8() },
+);
+/** Tells a player they were removed: by the host, or (with a reason) by the anti-cheat. */
 const kickEv = table(
   { name: 'kick_ev', public: true, event: true },
-  { to: t.identity(), roomCode: t.string() },
+  { to: t.identity(), roomCode: t.string(), reason: t.string().default('') },
 );
 /**
  * An emote above a player's head. Dead players emote at their death spot (x/y is the centre),
@@ -493,6 +621,18 @@ const spacetimedb = schema({
   pstate,
   pmeta,
   throttle,
+  suspect,
+  ban,
+  banJob,
+  report,
+  cooldown,
+  accountLink,
+  linkCode,
+  friend,
+  challenge,
+  clientError,
+  inviteEv,
+  chatEv,
   pickup,
   grenade,
   hill,
@@ -649,9 +789,71 @@ function loadoutSec(r: RoomRow): number {
   return r.dev ? C.LOADOUT_DEV_SEC : C.LOADOUT_SEC;
 }
 
-/** In dev rooms, log why an action was rejected (move rejections are logged everywhere). */
-function rejected(r: RoomRow, what: string): void {
+/**
+ * Something the sender claimed was refused. In dev rooms, log why (move rejections are logged
+ * everywhere). Elsewhere it counts toward the sender's suspicion score; past the limit they are
+ * suspended and removed as soon as this reducer finishes.
+ */
+function rejected(ctx: Ctx, r: RoomRow, what: string): void {
   if (r.dev || what.startsWith('move')) console.info(`[${r.code}] rejected ${what}`);
+  if (r.dev) return;
+  const weight = strikeWeight(what);
+  if (weight <= 0) return;
+  const now = nowMicros(ctx);
+  const { old, row } = suspicion(ctx, ctx.sender, weight, what);
+  row.strikes += 1;
+  if (row.score >= SUSPECT_LIMIT) {
+    row.bans += 1;
+    row.score = 0;
+    const until = now + secToMicros(banMinutes(row.bans) * 60);
+    const reason = `auto: ${what.slice(0, 100)}`;
+    if (ctx.db.ban.identity.find(ctx.sender)) ctx.db.ban.identity.update({ identity: ctx.sender, untilMicros: until, reason });
+    else ctx.db.ban.insert({ identity: ctx.sender, untilMicros: until, reason });
+    ctx.db.banJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now), identity: ctx.sender });
+    console.warn(`[${r.code}] suspended ${row.name} (${ctx.sender.toHexString().slice(0, 8)}) for ${banMinutes(row.bans)} min: ${what}`);
+  }
+  if (old) ctx.db.suspect.identity.update(row);
+  else ctx.db.suspect.insert(row);
+}
+
+/** The sender's suspect row with `weight` more suspicion, ready to write. */
+function suspicion(ctx: Ctx, who: Identity, weight: number, why: string) {
+  const now = nowMicros(ctx);
+  const old = ctx.db.suspect.identity.find(who);
+  const row = {
+    identity: who,
+    name: ctx.db.player.identity.find(who)?.name ?? old?.name ?? '',
+    score: decayScore(old?.score ?? 0, old ? Number(now - old.lastMicros) / 1e6 : 0) + weight,
+    lastMicros: now,
+    strikes: old?.strikes ?? 0,
+    bans: old?.bans ?? 0,
+    lastReason: why.slice(0, 120),
+    reports: old?.reports ?? 0,
+  };
+  return { old, row };
+}
+
+/** Whose progress this device plays with: its own, or the player whose code it entered. */
+function ownerOf(ctx: Ctx, id: Identity): Identity {
+  return ctx.db.accountLink.identity.find(id)?.owner ?? id;
+}
+
+/** Per-player cooldown for the social reducers. */
+function cooldownOk(ctx: Ctx, kind: 'reportMicros' | 'inviteMicros' | 'linkMicros', sec: number): boolean {
+  const now = nowMicros(ctx);
+  const row = ctx.db.cooldown.identity.find(ctx.sender) ?? { identity: ctx.sender, reportMicros: 0n, inviteMicros: 0n, linkMicros: 0n, errorWindowMicros: 0n, errorCount: 0 };
+  if (now - row[kind] < secToMicros(sec)) return false;
+  const next = { ...row, [kind]: now };
+  if (ctx.db.cooldown.identity.find(ctx.sender)) ctx.db.cooldown.identity.update(next);
+  else ctx.db.cooldown.insert(next);
+  return true;
+}
+
+/** Refuse a suspended identity at the door. */
+function requireNotBanned(ctx: Ctx): void {
+  const b = ctx.db.ban.identity.find(ctx.sender);
+  const now = nowMicros(ctx);
+  if (b && b.untilMicros > now) throw new SenderError(banText(Number(b.untilMicros) / 1000, Number(now) / 1000));
 }
 
 /** Forget a player's movement timeline (spawn, teleport): the next sync starts fresh. */
@@ -920,6 +1122,7 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     power: 0,
     nade: 0,
     empUntilMicros: 0n,
+    trail: 0,
   });
   ctx.db.pstate.insert({ identity: ctx.sender, roomId: r.id, x: start.x, y: start.y, vx: 0, vy: 0, aim: 0, flags: 0, weapon: 0, seq: 0, serverMicros: now, sentMs: nowMs(ctx) });
   ctx.db.pmeta.insert({
@@ -1120,6 +1323,7 @@ function joinInProgress(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): voi
 export const createRoom = spacetimedb.reducer(
   { name: t.string(), mode: t.u8(), roundSec: t.u32(), dev: t.bool() },
   (ctx, { name, mode, roundSec, dev }) => {
+    requireNotBanned(ctx);
     if (mode > C.MODE_SNIPERS) throw new SenderError('Unknown mode');
     if (!validRoundSec(roundSec, dev)) throw new SenderError('Invalid round length');
     // Creating, leaving and creating again churns rooms and pickup rows; one room per 5 s is plenty.
@@ -1134,6 +1338,7 @@ export const createRoom = spacetimedb.reducer(
  * so a player who arrives alone is in a match seconds later (their client adds CPU players).
  */
 export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ctx, { name, dev }) => {
+  requireNotBanned(ctx);
   if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
   let best: RoomRow | undefined;
   let most = -1;
@@ -1164,6 +1369,7 @@ export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }
 export const joinRoom = spacetimedb.reducer(
   { code: t.string(), name: t.string(), bot: t.bool() },
   (ctx, { code, name, bot }) => {
+    requireNotBanned(ctx);
     const wanted = validRoomCode(code);
     if (!wanted) throw new SenderError('Invalid room code');
     const r = ctx.db.room.code.find(wanted);
@@ -1197,7 +1403,7 @@ export const kickPlayer = spacetimedb.reducer({ target: t.identity() }, (ctx, { 
   if (!victim || victim.roomId !== r.id) throw new SenderError('That player is not in your room');
   removePlayer(ctx, target);
   if (!victim.isBot) ctx.db.kicked.insert({ id: 0n, roomId: r.id, identity: target });
-  ctx.db.kickEv.insert({ to: target, roomCode: r.code });
+  ctx.db.kickEv.insert({ to: target, roomCode: r.code, reason: '' });
 });
 
 export const updateRoomSettings = spacetimedb.reducer(
@@ -1368,7 +1574,7 @@ export const emote = spacetimedb.reducer({ emote: t.u8() }, (ctx, { emote: which
   const { p, r } = requireMember(ctx);
   if (r.state !== ROOM_PLAYING) throw new SenderError('Emotes are for the match');
   if (which >= C.EMOTES.length) throw new SenderError('Unknown emote');
-  const level = C.levelOf(ctx.db.profile.identity.find(ctx.sender)?.xp ?? 0);
+  const level = C.levelOf(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))?.xp ?? 0);
   if (level < C.STICKER_LEVELS[which]) throw new SenderError(`Reach level ${C.STICKER_LEVELS[which]} to unlock that sticker`);
   const now = nowMicros(ctx);
   const last = ctx.db.emoteLog.identity.find(ctx.sender);
@@ -1444,7 +1650,7 @@ function finiteShot(s: ShotRow): boolean {
 
 const MAX_SHOTS_PER_SYNC = 4;
 /** There can be at most MAX_PLAYERS - 1 targets; more claims than that are not honest. */
-const MAX_HITS_PER_SHOT = 8;
+const MAX_HITS_PER_SHOT = C.MAX_PLAYERS;
 /** Tracer end points relayed to the room: two floats per shotgun pellet. */
 const MAX_TRACER_FLOATS = 20;
 /** Upper bound on the untrusted tracer array before it is parsed or relayed. */
@@ -1489,13 +1695,13 @@ export const sync = spacetimedb.reducer(
 
     // ---- 1b. Untrusted numbers must be finite (NaN would poison pstate, events and grenades) ----
     if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(a.vx) || !Number.isFinite(a.vy) || !Number.isFinite(a.aim)) {
-      return rejected(r, 'sync: non-finite movement');
+      return rejected(ctx, r, 'sync: non-finite movement');
     }
-    if (a.melee !== undefined && !Number.isFinite(a.melee)) return rejected(r, 'sync: non-finite melee angle');
-    if (a.throwG !== undefined && !Number.isFinite(a.throwG)) return rejected(r, 'sync: non-finite throw angle');
-    for (const s of a.shots) if (!finiteShot(s)) return rejected(r, 'sync: malformed shot');
+    if (a.melee !== undefined && !Number.isFinite(a.melee)) return rejected(ctx, r, 'sync: non-finite melee angle');
+    if (a.throwG !== undefined && !Number.isFinite(a.throwG)) return rejected(ctx, r, 'sync: non-finite throw angle');
+    for (const s of a.shots) if (!finiteShot(s)) return rejected(ctx, r, 'sync: malformed shot');
     // Replays and late packets: only a packet newer than the last accepted one may act.
-    if (isStaleSeq(a.seq, ps.seq)) return rejected(r, 'sync: stale sequence');
+    if (isStaleSeq(a.seq, ps.seq)) return rejected(ctx, r, 'sync: stale sequence');
 
     // ---- 2. Movement check, on the CLIENT's timeline ----
     // Packets bunch up on real networks (two syncs sent 50 ms apart can arrive 5 ms apart), so
@@ -1516,14 +1722,15 @@ export const sync = spacetimedb.reducer(
       let debt = meta.timeDebtMs / 1000 + (clientDt - serverDt);
       const maxDebt = C.TIME_DEBT_MAX_MS / 1000;
       if (debt > maxDebt) {
+        rejected(ctx, r, 'time: client clock running ahead');
         clientDt = Math.max(0, clientDt - (debt - maxDebt));
         debt = maxDebt;
       }
       debt = Math.max(-1, debt);
       const dt = Math.max(clientDt, Math.min(serverDt, clientDt + 0.1));
       const credit: MoveCredit = { x: meta.creditX, up: meta.creditUp, boost: meta.boost };
-      // Recoil and the knife lunge move the client in the same packet that reports them.
-      if (a.melee !== undefined && fireRateOk(meta.lastMeleeMicros, now, WEAPONS[W_KNIFE].rate)) addBoost(credit, C.KNIFE_LUNGE);
+      // Recoil moves the client in the same packet that reports it. The knife lunge needs no
+      // allowance: it never takes a body past lunge speed, which is slower than running.
       for (const s of a.shots.slice(0, MAX_SHOTS_PER_SYNC)) {
         const w = WEAPONS[s.weapon];
         if (w && (s.weapon === p.weapon || s.weapon === a.weapon) && w.recoil > 0 && fireRateOk(meta.lastFire[s.weapon] ?? 0n, now, w.rate)) addBoost(credit, w.recoil);
@@ -1574,7 +1781,7 @@ export const sync = spacetimedb.reducer(
         });
       } else {
         // Rejected: tell the client to snap back to the last accepted position.
-        rejected(r, `move to (${a.x.toFixed(0)},${a.y.toFixed(0)}) from (${ps.x.toFixed(0)},${ps.y.toFixed(0)}) in ${dt.toFixed(3)} s`);
+        rejected(ctx, r, `move to (${a.x.toFixed(0)},${a.y.toFixed(0)}) from (${ps.x.toFixed(0)},${ps.y.toFixed(0)}) in ${dt.toFixed(3)} s`);
         p.correction += 1;
         p.cx = ps.x;
         p.cy = ps.y;
@@ -1789,15 +1996,15 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
   // One packet covers up to 50 ms: a shot fired just before a swap carries the gun held when the
   // packet began, not the one it ends on.
   const held = wid === p.weapon || wid === heldBefore;
-  if (!isGun(wid) || !held || !allowedWeapons(r.mode, p.primary, p.power).includes(wid)) return rejected(r, 'shot: weapon not equipped');
-  if (p.reloadUntilMicros > 0n) return rejected(r, 'shot: reloading');
+  if (!isGun(wid) || !held || !allowedWeapons(r.mode, p.primary, p.power).includes(wid)) return rejected(ctx, r, 'shot: weapon not equipped');
+  if (p.reloadUntilMicros > 0n) return rejected(ctx, r, 'shot: reloading');
   const w = WEAPONS[wid];
-  if (!fireRateOk(meta.lastFire[wid] ?? 0n, now, w.rate)) return rejected(r, 'shot: too fast');
+  if (!fireRateOk(meta.lastFire[wid] ?? 0n, now, w.rate)) return rejected(ctx, r, 'shot: too fast');
   const magLeft = wid === W_RAIL ? p.power : wid === W_PISTOL ? p.pistolMag : p.mag;
-  if (magLeft <= 0 && (wid === W_RAIL || !r.rules.infiniteAmmo)) return rejected(r, 'shot: empty');
+  if (magLeft <= 0 && (wid === W_RAIL || !r.rules.infiniteAmmo)) return rejected(ctx, r, 'shot: empty');
   // The shot may have been fired before this sync's movement (e.g. shotgun recoil moved the
   // shooter since), so the origin may be near the current OR the previous accepted position.
-  if (!shotOriginOk(pos, shot.ox, shot.oy) && !shotOriginOk({ x: meta.prevX, y: meta.prevY }, shot.ox, shot.oy)) return rejected(r, `shot: origin (${shot.ox.toFixed(0)},${shot.oy.toFixed(0)}) far from (${pos.x.toFixed(0)},${pos.y.toFixed(0)})`);
+  if (!shotOriginOk(pos, shot.ox, shot.oy) && !shotOriginOk({ x: meta.prevX, y: meta.prevY }, shot.ox, shot.oy)) return rejected(ctx, r, `shot: origin (${shot.ox.toFixed(0)},${shot.oy.toFixed(0)}) far from (${pos.x.toFixed(0)},${pos.y.toFixed(0)})`);
 
   // Accepted: spend ammo and advance the fire-rate token bucket. Infinite ammo never covers the
   // railgun: its three shots are the whole point of the crate.
@@ -1830,14 +2037,14 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
     const tmeta = ctx.db.pmeta.identity.find(target.identity) ?? null;
     if (!tps) continue;
     // Cover wins: some part of the target's CURRENT body must be exposed to the shot.
-    if (!canSeeBody(mapOf(r), shot.ox, shot.oy, tps)) { rejected(r, 'hit claim: target is behind cover now'); continue; }
+    if (!canSeeBody(mapOf(r), shot.ox, shot.oy, tps)) { rejected(ctx, r, 'hit claim: target is behind cover now'); continue; }
     // The ray and range are checked against where the shooter saw the target (lag compensation).
     let d = -1;
     for (const at of lagCompPositions(tmeta, tps, claim.viewMs, nowMs_)) {
       d = hitClaimDistance(mapOf(r), w, shot.ox, shot.oy, claim.angle, at);
       if (d >= 0) break;
     }
-    if (d < 0) { rejected(r, 'hit claim: out of range or off the ray'); continue; }
+    if (d < 0) { rejected(ctx, r, 'hit claim: out of range or off the ray'); continue; }
     const pellets = Math.max(1, Math.min(claim.pellets, maxPelletsAt(w, d), pelletsLeft));
     pelletsLeft -= pellets;
     const dmg = pellets * damageAtDistance(w, d) * fmul;
@@ -1944,9 +2151,10 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
 
   for (const p of humans) {
     const won = r.teams ? p.team === winningTeam : p.identity.isEqual(top.identity);
-    const gain = C.roundXp(p.kills, won);
-    const old = ctx.db.profile.identity.find(p.identity);
-    const base: ProfileRow = old ?? { identity: p.identity, name: p.name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season, seasonScore: 0, lastPlayed: ctx.timestamp };
+    const owner = ownerOf(ctx, p.identity);
+    const gain = C.roundXp(p.kills, won) + advanceChallenges(ctx, owner, { kills: p.kills, deaths: p.deaths, score: p.score, won });
+    const old = ctx.db.profile.identity.find(owner);
+    const base: ProfileRow = old ?? { identity: owner, name: p.name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season, seasonScore: 0, lastPlayed: ctx.timestamp };
     const next: ProfileRow = {
       ...base,
       name: p.name,
@@ -1964,6 +2172,30 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
     else ctx.db.profile.insert(next);
     if (contested) postToBoard(ctx, next);
   }
+}
+
+/** Move today's challenges on by one finished round; returns the XP for any just completed. */
+function advanceChallenges(ctx: Ctx, owner: Identity, round: RoundStats): number {
+  const day = dayOf(nowMs(ctx));
+  const picks = dailyChallenges(day);
+  const old = ctx.db.challenge.owner.find(owner);
+  const fresh = !old || old.day !== day;
+  const progress = fresh ? picks.map(() => 0) : [...old.progress];
+  const done = fresh ? picks.map(() => false) : [...old.done];
+  let xp = 0;
+  picks.forEach((ci, i) => {
+    const c = CHALLENGES[ci];
+    if (done[i]) return;
+    progress[i] = Math.min(c.goal, advance(c, progress[i], round));
+    if (progress[i] >= c.goal) {
+      done[i] = true;
+      xp += c.xp;
+    }
+  });
+  const row = { owner, day, progress, done };
+  if (old) ctx.db.challenge.owner.update(row);
+  else ctx.db.challenge.insert(row);
+  return xp;
 }
 
 /**
@@ -2028,6 +2260,16 @@ function finishRound(ctx: Ctx, r: RoomRow): void {
     ctx.db.player.identity.update({ ...p, alive: false, respawnAtMicros: 0n, reloadUntilMicros: 0n });
   }
 }
+
+export const enforceBan = spacetimedb.reducer({ onSchedule: banJob }, { job: banJob.rowType }, (ctx, { job }) => {
+  if (!ctx.senderAuth.isInternal) throw new SenderError('Scheduler only');
+  const b = ctx.db.ban.identity.find(job.identity);
+  const p = ctx.db.player.identity.find(job.identity);
+  if (!b || !p) return;
+  const r = ctx.db.room.id.find(p.roomId);
+  removePlayer(ctx, job.identity);
+  ctx.db.kickEv.insert({ to: job.identity, roomCode: r?.code ?? '', reason: banText(Number(b.untilMicros) / 1000, Number(nowMicros(ctx)) / 1000) });
+});
 
 export const returnToLobby = spacetimedb.reducer({ onSchedule: lobbyJob }, { job: lobbyJob.rowType }, (ctx, { job }) => {
   if (!ctx.senderAuth.isInternal) throw new SenderError('Scheduler only');
@@ -2188,6 +2430,164 @@ export const restorePickup = spacetimedb.reducer({ onSchedule: pickupJob }, { jo
   const r = ctx.db.room.id.find(pk.roomId);
   const at = r && movesAround(pk.kind) ? freshSpot(ctx, r, mapOf(r).spots, pk.id) : pk;
   ctx.db.pickup.id.update({ ...pk, tx: at.tx, ty: at.ty, availableAtMicros: 0n });
+});
+
+// ============================================================================
+// Social: quick chat, trails, reports, friends, invites
+// ============================================================================
+
+export const quickChat = spacetimedb.reducer({ line: t.u8() }, (ctx, { line }) => {
+  const { p, r } = requireMember(ctx);
+  if (line >= C.QUICK_CHAT.length) throw new SenderError('Unknown line');
+  // Shares the sticker cooldown, so the two together cannot flood the room.
+  const now = nowMicros(ctx);
+  const last = ctx.db.emoteLog.identity.find(ctx.sender);
+  if (last && now - last.lastMicros < secToMicros(C.EMOTE_COOLDOWN_SEC)) return;
+  if (last) ctx.db.emoteLog.identity.update({ ...last, lastMicros: now });
+  else ctx.db.emoteLog.insert({ identity: ctx.sender, lastMicros: now });
+  ctx.db.chatEv.insert({ roomId: r.id, identity: p.identity, line, team: r.teams ? p.team : C.TEAM_NONE });
+});
+
+export const setTrail = spacetimedb.reducer({ trail: t.u8() }, (ctx, { trail }) => {
+  const want = C.TRAILS[trail];
+  if (!want) throw new SenderError('Unknown trail');
+  const level = C.levelOf(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))?.xp ?? 0);
+  if (level < want.level) throw new SenderError(`Reach level ${want.level} to unlock the ${want.name} trail`);
+  const p = ctx.db.player.identity.find(ctx.sender);
+  if (p && p.trail !== trail) ctx.db.player.identity.update({ ...p, trail });
+});
+
+export const reportPlayer = spacetimedb.reducer({ target: t.identity(), reason: t.u8() }, (ctx, { target, reason }) => {
+  if (reason >= C.REPORT_REASONS.length) throw new SenderError('Unknown reason');
+  const { p: me, r } = requireMember(ctx);
+  const them = ctx.db.player.identity.find(target);
+  if (!them || them.roomId !== me.roomId) throw new SenderError('That player is not in your room');
+  if (target.isEqual(ctx.sender) || them.isBot) throw new SenderError("You can't report that player");
+  if ([...ctx.db.report.reporter.filter(ctx.sender)].some((x) => x.target.isEqual(target) && x.roomId === r.id)) {
+    throw new SenderError('You already reported that player');
+  }
+  if (!cooldownOk(ctx, 'reportMicros', C.REPORT_COOLDOWN_SEC)) throw new SenderError('Slow down: one report at a time');
+  ctx.db.report.insert({ id: 0n, reporter: ctx.sender, target, name: them.name, reason, roomId: r.id, roomCode: r.code, atMicros: nowMicros(ctx) });
+  // Reports raise the score the anti-cheat watches, but only refused moves and shots suspend.
+  const { old, row } = suspicion(ctx, target, C.REPORT_WEIGHT, `report: ${C.REPORT_REASONS[reason]}`);
+  row.reports += 1;
+  if (old) ctx.db.suspect.identity.update(row);
+  else ctx.db.suspect.insert(row);
+});
+
+export const addFriend = spacetimedb.reducer({ target: t.identity() }, (ctx, { target }) => {
+  const { p: me } = requireMember(ctx);
+  const them = ctx.db.player.identity.find(target);
+  if (!them || them.roomId !== me.roomId || them.isBot || target.isEqual(ctx.sender)) throw new SenderError('You can add people in your room');
+  const owner = ownerOf(ctx, ctx.sender);
+  const mine = [...ctx.db.friend.owner.filter(owner)];
+  if (mine.some((f) => f.friend.isEqual(target))) return;
+  if (mine.length >= C.FRIENDS_MAX) throw new SenderError(`Friends list is full (${C.FRIENDS_MAX})`);
+  ctx.db.friend.insert({ id: 0n, owner, friend: target, name: them.name });
+});
+
+export const removeFriend = spacetimedb.reducer({ target: t.identity() }, (ctx, { target }) => {
+  for (const f of [...ctx.db.friend.owner.filter(ownerOf(ctx, ctx.sender))]) {
+    if (f.friend.isEqual(target)) ctx.db.friend.id.delete(f.id);
+  }
+});
+
+export const invitePlayer = spacetimedb.reducer({ target: t.identity() }, (ctx, { target }) => {
+  const { p, r } = requireMember(ctx);
+  if (r.quick) throw new SenderError('Quick Play rooms are open to everyone already');
+  if (target.isEqual(ctx.sender)) return;
+  if (!cooldownOk(ctx, 'inviteMicros', C.INVITE_COOLDOWN_SEC)) throw new SenderError('Slow down: try again in a moment');
+  ctx.db.inviteEv.insert({ to: target, from: p.name, roomCode: r.code });
+});
+
+// ============================================================================
+// Progress codes: the same player on several devices
+// ============================================================================
+
+const validLinkCode = (code: string) => code.length === C.LINK_CODE_LEN && [...code].every((ch) => C.LINK_CODE_LETTERS.includes(ch));
+
+/** Set this player's progress code. The browser makes it, so only that browser ever shows it. */
+export const setLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { code }) => {
+  if (!validLinkCode(code)) throw new SenderError('Invalid code');
+  const owner = ownerOf(ctx, ctx.sender);
+  if (!ctx.db.profile.identity.find(owner)) throw new SenderError('Finish a round first: there is no progress to save yet');
+  if (!cooldownOk(ctx, 'linkMicros', C.LINK_COOLDOWN_SEC)) throw new SenderError('Slow down: try again in a moment');
+  const taken = ctx.db.linkCode.code.find(code);
+  if (taken && !taken.owner.isEqual(owner)) throw new SenderError('Please try again');
+  if (ctx.db.linkCode.owner.find(owner)) ctx.db.linkCode.owner.update({ owner, code });
+  else ctx.db.linkCode.insert({ owner, code });
+});
+
+/**
+ * Play with the progress behind a code on this device. Anything this device earned on its own
+ * is added to it, so nothing is lost by linking late.
+ */
+export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { code }) => {
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!validLinkCode(clean)) throw new SenderError('That code is not valid');
+  if (!cooldownOk(ctx, 'linkMicros', C.LINK_COOLDOWN_SEC)) throw new SenderError('Slow down: try again in a moment');
+  const row = ctx.db.linkCode.code.find(clean);
+  if (!row) throw new SenderError('No progress has that code');
+  const owner = row.owner;
+  if (ownerOf(ctx, ctx.sender).isEqual(owner)) return;
+  if (owner.isEqual(ctx.sender)) {
+    ctx.db.accountLink.identity.delete(ctx.sender);
+    return;
+  }
+  // This device's own progress, if any, joins the owner's.
+  const mine = ctx.db.profile.identity.find(ctx.sender);
+  const theirs = ctx.db.profile.identity.find(owner);
+  if (mine && theirs) {
+    const season = C.seasonOf(nowMs(ctx));
+    const merged: ProfileRow = {
+      ...theirs,
+      xp: theirs.xp + mine.xp,
+      kills: theirs.kills + mine.kills,
+      deaths: theirs.deaths + mine.deaths,
+      wins: theirs.wins + mine.wins,
+      rounds: theirs.rounds + mine.rounds,
+      bestKills: Math.max(theirs.bestKills, mine.bestKills),
+      season,
+      seasonScore: (theirs.season === season ? theirs.seasonScore : 0) + (mine.season === season ? mine.seasonScore : 0),
+    };
+    ctx.db.profile.identity.update(merged);
+    ctx.db.profile.identity.delete(ctx.sender);
+    ctx.db.seasonBoard.identity.delete(ctx.sender);
+    if (merged.seasonScore > 0) postToBoard(ctx, merged);
+  }
+  for (const f of [...ctx.db.friend.owner.filter(ctx.sender)]) ctx.db.friend.id.update({ ...f, owner });
+  ctx.db.challenge.owner.delete(ctx.sender);
+  ctx.db.linkCode.owner.delete(ctx.sender);
+  // Devices that were linked to this one follow it.
+  for (const l of [...ctx.db.accountLink.owner.filter(ctx.sender)]) ctx.db.accountLink.identity.update({ ...l, owner });
+  if (ctx.db.accountLink.identity.find(ctx.sender)) ctx.db.accountLink.identity.update({ identity: ctx.sender, owner });
+  else ctx.db.accountLink.insert({ identity: ctx.sender, owner });
+});
+
+/** Stop playing with another device's progress; this device starts fresh. */
+export const unlinkDevice = spacetimedb.reducer({}, (ctx) => {
+  ctx.db.accountLink.identity.delete(ctx.sender);
+});
+
+// ============================================================================
+// Crash reports from browsers
+// ============================================================================
+
+export const reportError = spacetimedb.reducer({ place: t.string(), message: t.string(), agent: t.string() }, (ctx, { place, message, agent }) => {
+  const now = nowMicros(ctx);
+  const row = ctx.db.cooldown.identity.find(ctx.sender) ?? { identity: ctx.sender, reportMicros: 0n, inviteMicros: 0n, linkMicros: 0n, errorWindowMicros: 0n, errorCount: 0 };
+  const fresh = now - row.errorWindowMicros > secToMicros(3600);
+  const next = { ...row, errorWindowMicros: fresh ? now : row.errorWindowMicros, errorCount: fresh ? 1 : row.errorCount + 1 };
+  if (ctx.db.cooldown.identity.find(ctx.sender)) ctx.db.cooldown.identity.update(next);
+  else ctx.db.cooldown.insert(next);
+  if (next.errorCount > C.ERROR_REPORTS_PER_HOUR) return;
+  ctx.db.clientError.insert({ id: 0n, identity: ctx.sender, atMicros: now, place: place.slice(0, 40), message: message.slice(0, 300), agent: agent.slice(0, 160) });
+  // Keep the newest few hundred: the table is for spotting patterns, not an archive.
+  const rows = [...ctx.db.clientError.iter()];
+  if (rows.length > C.ERROR_REPORTS_KEPT) {
+    rows.sort((a, b) => (a.id < b.id ? -1 : 1));
+    for (const old of rows.slice(0, rows.length - C.ERROR_REPORTS_KEPT)) ctx.db.clientError.id.delete(old.id);
+  }
 });
 
 // ============================================================================

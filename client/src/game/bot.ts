@@ -18,7 +18,7 @@ import type { Player, Pstate } from '../module_bindings/types';
 import { openBotConnection } from '../net/connection';
 import { Actor, type ActorInput, type Target, type WorldView, emptyInput } from './actor';
 
-const BOT_NAMES = ['CPU Vex', 'CPU Kestrel', 'CPU Rivet', 'CPU Nova', 'CPU Brick', 'CPU Echo', 'CPU Flux', 'CPU Onyx'];
+const BOT_NAMES = ['CPU Vex', 'CPU Kestrel', 'CPU Rivet', 'CPU Nova', 'CPU Brick', 'CPU Echo', 'CPU Flux', 'CPU Onyx', 'CPU Talon', 'CPU Jolt', 'CPU Moss', 'CPU Quill'];
 const DT = 1 / C.SIM_HZ;
 
 /** Difficulty presets (index = room.rules.botSkill: easy, normal, hard). */
@@ -317,9 +317,32 @@ export class BotManager {
   bots: Bot[] = [];
   private adding = 0;
   private claims = new Map<string, number>();
+  /** A connection opened ahead of time, so "Add CPU" only has to join the room. */
+  private spare: Promise<{ conn: DbConnection; identity: Identity }> | null = null;
+  private naming = new Set<string>();
 
   get count(): number {
     return this.bots.length + this.adding;
+  }
+
+  /** CPU players asked for that have not joined yet. */
+  get joining(): number {
+    return this.adding;
+  }
+
+  /** Open the next CPU player's connection now, while nobody is waiting for it. */
+  warm(): void {
+    if (this.spare) return;
+    const spare = openBotConnection();
+    spare.catch(() => { if (this.spare === spare) this.spare = null; });
+    this.spare = spare;
+  }
+
+  /** Close the warm connection (leaving the room). */
+  cool(): void {
+    const spare = this.spare;
+    this.spare = null;
+    void spare?.then(({ conn }) => conn.disconnect()).catch(() => {});
   }
 
   /** The bot with this identity key, if this tab hosts it. */
@@ -329,21 +352,32 @@ export class BotManager {
 
   async add(roomCode: string): Promise<void> {
     this.adding++;
+    // Reserve the name now: several adds can be in flight at once.
+    const used = new Set([...this.bots.map((b) => b.name), ...this.naming]);
+    const name = BOT_NAMES.find((n) => !used.has(n)) ?? `CPU ${this.bots.length + this.adding}`;
+    this.naming.add(name);
     try {
-      const { conn, identity } = await openBotConnection();
+      const spare = this.spare;
+      this.spare = null;
+      const { conn, identity } = await (spare ?? openBotConnection()).catch(() => openBotConnection());
+      this.warm();
       // A bot only needs its own rows: everything else comes from the host's view of the room.
       conn.subscriptionBuilder().subscribe([
         tables.player.where((r) => r.identity.eq(identity)),
         tables.pstate.where((r) => r.identity.eq(identity)),
       ]);
-      const used = new Set(this.bots.map((b) => b.name));
-      const name = BOT_NAMES.find((n) => !used.has(n)) ?? `CPU ${this.bots.length + 1}`;
-      await conn.reducers.joinRoom({ code: roomCode, name, bot: true });
+      try {
+        await conn.reducers.joinRoom({ code: roomCode, name, bot: true });
+      } catch (e) {
+        conn.disconnect();
+        throw e;
+      }
       void conn.reducers.choosePrimary({ weapon: PRIMARIES[Math.floor(Math.random() * PRIMARIES.length)] }).catch(() => {});
       void conn.reducers.chooseGrenade({ kind: Math.floor(Math.random() * GRENADES.length) }).catch(() => {});
       this.bots.push({ conn, identity, key: identity.toHexString(), actor: new Actor(identity, null), brain: new BotBrain(), name, lastLife: -1, lastRow: null });
     } finally {
       this.adding--;
+      this.naming.delete(name);
     }
   }
 
@@ -361,6 +395,7 @@ export class BotManager {
 
   removeAll(): void {
     while (this.bots.length) this.removeOne();
+    this.cool();
   }
 
   /** Advance every bot by one fixed step and send syncs when due. */

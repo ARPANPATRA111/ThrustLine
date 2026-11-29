@@ -165,13 +165,13 @@ describe('map list', () => {
 
 describe('RIG-7 map', () => {
   it('has the expected marker counts', () => {
-    expect(count('S')).toBe(8);
+    expect(count('S')).toBe(12);
     expect(count('H')).toBe(2);
     expect(count('A')).toBe(4);
     expect(count('G')).toBe(2);
     expect(count('P')).toBe(2);
     expect(count('~')).toBe(32);
-    expect(RIG7.spawns.length).toBe(8);
+    expect(RIG7.spawns.length).toBe(12);
     expect(RIG7.pickups.length).toBe(10);
   });
 

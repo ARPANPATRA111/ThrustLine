@@ -45,6 +45,8 @@ Every deviation from the build brief, and every non-obvious choice, one line eac
 - The knife lunge's vertical part is halved · a full upward lunge felt like a jump.
 - Air drag of 300 px/s² when no direction is held (brief is silent) · keeps blast-jump momentum but lets you stop eventually.
 - Quality governor steps never raise resolution above `devicePixelRatio` · no point rendering 2× on a 1× screen.
+- The quality governor runs only while a game is on screen and saves its step in `localStorage` · menus render at 30 fps on purpose, which used to push every device to the lowest step; a saved step spares weak phones a slow start.
+- The Android app is a Trusted Web Activity, not React Native or a WebView app · the game is the website, so Chrome renders it exactly as in the browser, shares the site's storage (levels and transfer keys), and every web deploy reaches the app.
 - `window.__tl` exposes the game objects · used by the Playwright tests (`debugState()`, `devTeleport`).
 
 ## CPU players (added at the developer's request)
@@ -147,3 +149,23 @@ Every deviation from the build brief, and every non-obvious choice, one line eac
 - CPU players moved from "steer at the goal" to a shared breadth-first field · the older approach could not get through a tunnel, and a field per goal costs the same for one bot or eight.
 - Maps stay 96 × 40 and differ by layout and palette · size is assumed by the acid, the camera and the minimap, and three very different layouts prove it was not needed for variety.
 - Progress moves between servers through a private key in the browser · tokens are signed per server, so a new server cannot verify an old identity, and the public identity alone would let anyone claim anyone's level. The key has to reach browsers before the move, so it shipped ahead of it.
+
+## Round 7: showing the game, bigger rooms and fair play
+
+- The title screen runs a real match between CPU pilots on the device · a recorded video would cost every player a download and go stale with each change; this uses the shipped physics, weapons and bot brains, needs no server, and in a lobby it previews the mode and teams the host picked. It runs at 60 fps unless the device has already dropped to a low quality step.
+- Rooms hold 12 · every map now has at least 12 spawns (RIG-7 gained four), there are 12 player colours, and a shot may claim up to 11 targets so a railgun through a full room still counts.
+- "Add CPU" keeps one connection open in advance · opening a socket and getting an identity was most of the wait, so a click now only has to join the room, and the lobby shows the new CPU at once.
+- Stickers use a hold-and-slide wheel · the tray needed two taps and covered the scoreboard; a direction from the press point works wherever the wheel lands, and a quick tap still opens it for tapping.
+- Network callbacks and the frame loop are wrapped so one bad row or frame is logged instead of stopping the game · only a steady stream of errors asks the player to reload. The last 20 errors stay in `localStorage` (`tl:errors`) for bug reports.
+- Anti-cheat scores the refusals the server already makes, rather than trusting anything the client says about itself · lag causes a few corrections and a cheat causes them constantly, so a decaying score separates the two. Refusals that lag alone produces (late packets, a target that moved behind cover) weigh nothing. Suspensions and the score live in private tables, and the player is removed by a scheduled reducer so the sync that caught them can finish cleanly.
+
+## Round 8: staying, playing together and moderating
+
+- Daily challenges are picked from a fixed pool by the UTC date, the same for everyone · nothing has to be scheduled or stored per day, and players can compare notes. Progress only moves when a round pays out, in the same reducer, so it cannot drift from XP.
+- Progress codes link a device to another device's profile instead of copying it · both devices then share one profile, so playing on either keeps it current. The code is made in the browser and kept privately on the server, so only the player who made it can pass it on, and whatever the new device had earned on its own is added in, not lost.
+- Trails are cosmetic only and checked against the owner's level on the server · they cannot change how a match plays, so they are safe to unlock by level.
+- Quick chat sends one of eight fixed lines · free text would need moderation, and a line index is one byte. In team matches the client only shows lines from your own team.
+- Reports raise the anti-cheat score but never suspend on their own · a group could otherwise report someone out of the game. Only refused moves and shots can push a player over the limit.
+- Spectating needs no server support · rooms are public rows already, so a watcher subscribes to a room by its code without taking a seat or counting toward the player limit.
+- The killcam replays what this client drew in the last two seconds · a true server-side replay would need every client's history; the local recording shows the same fight from the killer's position at no network cost.
+- Crash reports go to a private table with an hourly limit per player and only the newest thousand kept · enough to spot patterns without becoming a log store, and nothing leaves the game's own server.

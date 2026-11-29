@@ -5,7 +5,7 @@
 import type { Identity } from 'spacetimedb';
 import * as C from '@shared/config';
 import type { GameMap } from '@shared/map';
-import { type MoveInput, type PlayerBody, applyImpulse, makeBody, stepPlayer } from '@shared/physics';
+import { type MoveInput, type PlayerBody, applyImpulse, lunge, makeBody, stepPlayer } from '@shared/physics';
 import { castTiles, rayVsBox, lineOfSight } from '@shared/raycast';
 import { GRENADES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, allowedWeapons, canThrow, defaultWeapon, isGun, isPrimary, nadeCooldownSec } from '@shared/weapons';
 import type { DbConnection } from '../module_bindings';
@@ -352,7 +352,7 @@ export class Actor {
     if (now - this.lastMeleeMs < 1000 / knife.rate) return;
     this.lastMeleeMs = now;
     this.meleeAngle = this.aim;
-    applyImpulse(this.body, Math.cos(this.aim) * C.KNIFE_LUNGE, Math.sin(this.aim) * C.KNIFE_LUNGE * 0.5);
+    lunge(this.body, this.aim);
     this.fx?.melee(this.body.x, this.centerY, this.aim);
     this.markActive();
   }

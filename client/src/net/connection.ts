@@ -3,8 +3,9 @@
 import type { Identity } from 'spacetimedb';
 import { DbConnection, tables, type EventContext, type SubscriptionHandle } from '../module_bindings';
 import type {
-  BoomEv, EmoteEv, Flag, Grenade, Hill, HitEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, Room, SeasonBoard, ShotEv,
+  BoomEv, Challenge, ChatEv, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, Room, SeasonBoard, ShotEv,
 } from '../module_bindings/types';
+import { guard } from '../ui/guard';
 
 export const STDB_URI: string = import.meta.env.VITE_STDB_URI ?? 'ws://localhost:3000';
 export const STDB_DB: string = import.meta.env.VITE_STDB_DB ?? 'thrustline-dev';
@@ -46,6 +47,12 @@ export interface NetHandlers {
   kicked?: (e: KickEv) => void;
   profile?: (p: Profile, old: Profile | undefined) => void;
   seasonBoard?: (rows: SeasonBoard[]) => void;
+  chat?: (e: ChatEv) => void;
+  invite?: (e: InviteEv) => void;
+  friends?: (rows: Friend[]) => void;
+  challenge?: (c: Challenge, old: Challenge | undefined) => void;
+  /** This device started (or stopped) playing with another device's progress. */
+  owner?: () => void;
   state?: (s: ConnState) => void;
   reconnected?: () => void;
 }
@@ -53,7 +60,17 @@ export interface NetHandlers {
 export class Net {
   conn: DbConnection | null = null;
   identity: Identity | null = null;
+  /** Whose progress this device plays with (itself unless linked with a progress code). */
+  owner: Identity | null = null;
+  private ownerSub: SubscriptionHandle | null = null;
   h: NetHandlers = {};
+  /** The handlers, each wrapped so a throw cannot break the SDK's update loop. */
+  private safe = new Proxy({} as NetHandlers, {
+    get: (_t, k: string) => {
+      const f = (this.h as Record<string, ((...a: unknown[]) => void) | undefined>)[k];
+      return f && guard(`net:${k}`, f);
+    },
+  });
   private roomSub: SubscriptionHandle | null = null;
   private roomSubId: bigint | null = null;
   /** True when this tab owns the saved identity, so its token should outlive the tab. */
@@ -161,7 +178,7 @@ export class Net {
   /** Forward row and event callbacks from the SDK to the game's handlers. */
   private register(conn: DbConnection): void {
     const db = conn.db;
-    const h = () => this.h;
+    const h = () => this.safe;
     db.room.onInsert((_c: EventContext, r) => h().roomChanged?.(r));
     db.room.onUpdate((_c: EventContext, _o, r) => h().roomChanged?.(r));
     db.room.onDelete((_c: EventContext) => h().roomChanged?.(undefined));
@@ -194,6 +211,18 @@ export class Net {
     db.kickEv.onInsert((_c: EventContext, e) => h().kicked?.(e));
     db.profile.onInsert((_c: EventContext, p) => h().profile?.(p, undefined));
     db.profile.onUpdate((_c: EventContext, o, p) => h().profile?.(p, o));
+    db.chatEv.onInsert((_c: EventContext, e) => h().chat?.(e));
+    db.inviteEv.onInsert((_c: EventContext, e) => h().invite?.(e));
+    const friends = () => h().friends?.([...db.friend.iter()].filter((f) => this.owner && f.owner.isEqual(this.owner)));
+    db.friend.onInsert(friends);
+    db.friend.onUpdate(friends);
+    db.friend.onDelete(friends);
+    db.challenge.onInsert((_c: EventContext, c) => h().challenge?.(c, undefined));
+    db.challenge.onUpdate((_c: EventContext, o, c) => h().challenge?.(c, o));
+    const link = () => this.followOwner(conn);
+    db.accountLink.onInsert(link);
+    db.accountLink.onUpdate(link);
+    db.accountLink.onDelete(link);
     const board = () => h().seasonBoard?.([...db.seasonBoard.iter()]);
     db.seasonBoard.onInsert(board);
     db.seasonBoard.onUpdate(board);
@@ -204,10 +233,62 @@ export class Net {
   private subscribeSelf(conn: DbConnection, me: Identity): void {
     conn.subscriptionBuilder()
       .onError((ctx) => console.error('self subscription failed', ctx.event))
-      .subscribe([tables.player.where((r) => r.identity.eq(me)), tables.pongEv.where((r) => r.to.eq(me)), tables.kickEv.where((r) => r.to.eq(me)), tables.profile.where((r) => r.identity.eq(me))]);
+      .subscribe([
+        tables.player.where((r) => r.identity.eq(me)),
+        tables.pongEv.where((r) => r.to.eq(me)),
+        tables.kickEv.where((r) => r.to.eq(me)),
+        tables.inviteEv.where((r) => r.to.eq(me)),
+        tables.accountLink.where((r) => r.identity.eq(me)),
+      ]);
+    this.followOwner(conn);
     conn.subscriptionBuilder()
       .onError((ctx) => console.error('season board subscription failed', ctx.event))
       .subscribe('SELECT * FROM season_board');
+  }
+
+  /** The owner key as a hex string, for comparing with rows. */
+  get ownerKey(): string {
+    return this.owner?.toHexString() ?? this.myKey;
+  }
+
+  /** Subscribe to the progress, friends and challenges of whoever this device plays as. */
+  private followOwner(conn: DbConnection): void {
+    if (!this.identity) return;
+    const owner = conn.db.accountLink.identity.find(this.identity)?.owner ?? this.identity;
+    if (this.owner && this.owner.isEqual(owner) && this.ownerSub) return;
+    this.owner = owner;
+    const old = this.ownerSub;
+    this.ownerSub = conn.subscriptionBuilder()
+      .onApplied(() => {
+        this.safe.friends?.([...conn.db.friend.iter()].filter((f) => f.owner.isEqual(owner)));
+        this.safe.owner?.();
+      })
+      .onError((ctx) => console.error('profile subscription failed', ctx.event))
+      .subscribe([
+        tables.profile.where((r) => r.identity.eq(owner)),
+        tables.friend.where((r) => r.owner.eq(owner)),
+        tables.challenge.where((r) => r.owner.eq(owner)),
+      ]);
+    if (old && !old.isEnded()) old.unsubscribe();
+  }
+
+  /** Look a room up by its code without joining it (spectating). */
+  findRoom(code: string): Promise<Room | null> {
+    const conn = this.conn;
+    if (!conn) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const done = (r: Room | null) => { clearTimeout(timer); resolve(r); };
+      const timer = setTimeout(() => done(null), 6000);
+      const sub = conn.subscriptionBuilder()
+        .onApplied(() => {
+          const r = [...conn.db.room.iter()].find((x) => x.code === code) ?? null;
+          done(r);
+          // The room subscription that follows carries this row from now on.
+          setTimeout(() => { if (!sub.isEnded()) sub.unsubscribe(); }, 2000);
+        })
+        .onError(() => done(null))
+        .subscribe([tables.room.where((r) => r.code.eq(code))]);
+    });
   }
 
   /** Subscribe to exactly one room's rows and events; switching rooms swaps the subscription. */
@@ -236,6 +317,7 @@ export class Net {
           tables.pickupEv.where((r) => r.roomId.eq(roomId)),
           tables.emoteEv.where((r) => r.roomId.eq(roomId)),
           tables.noticeEv.where((r) => r.roomId.eq(roomId)),
+          tables.chatEv.where((r) => r.roomId.eq(roomId)),
         ]);
     }
     if (old && !old.isEnded()) old.unsubscribe();
