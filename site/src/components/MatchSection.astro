@@ -1,0 +1,99 @@
+---
+import { Image } from 'astro:assets';
+import s0 from '../assets/game/sticker-0.png';
+import s1 from '../assets/game/sticker-1.png';
+import s2 from '../assets/game/sticker-2.png';
+import s3 from '../assets/game/sticker-3.png';
+import s4 from '../assets/game/sticker-4.png';
+import s5 from '../assets/game/sticker-5.png';
+import s6 from '../assets/game/sticker-6.png';
+import s7 from '../assets/game/sticker-7.png';
+
+const stickers = [s0, s1, s2, s3, s4, s5, s6, s7];
+---
+
+<section class="match" aria-labelledby="match-title">
+  <div class="head">
+    <h2 id="match-title" class="sec-title">More than a shootout</h2>
+    <p class="sec-line">Talk to your team, show off what you earned, fill a room with friends.</p>
+  </div>
+
+  <ul class="grid">
+    <li class="t-chat">
+      <video muted loop playsinline preload="none" poster="/media/feat/chat.webp" aria-hidden="true"><source src="/media/feat/chat.mp4" type="video/mp4" /></video>
+      <div class="cap"><strong>Quick chat</strong><span>Help, defend or attack: one swipe tells your team.</span></div>
+    </li>
+    <li class="t-trails">
+      <video muted loop playsinline preload="none" poster="/media/feat/trails.webp" aria-hidden="true"><source src="/media/feat/trails.mp4" type="video/mp4" /></video>
+      <div class="cap"><strong>Jetpack trails</strong><span>Unlock new colours as you level up.</span></div>
+    </li>
+    <li class="t-stickers">
+      <div class="wheel" aria-hidden="true">
+        {stickers.map((src, i) => <span style={`--a:${-90 + i * 45}deg; --i:${i}`}><Image src={src} alt="" width={96} height={96} loading="lazy" /></span>)}
+      </div>
+      <div class="cap"><strong>Stickers</strong><span>Hold, slide, let go.</span></div>
+    </li>
+    <li class="t-room">
+      <div class="room" aria-hidden="true">
+        {Array.from({ length: 12 }, (_, i) => <span style={`--c:${i < 6 ? '#ff4d5e' : '#3d8bff'}; --i:${i}`}></span>)}
+      </div>
+      <div class="cap"><strong>12 to a room</strong><span>Six a side, or everyone for themselves.</span></div>
+    </li>
+  </ul>
+</section>
+
+<script>
+  const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches || !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (!quiet) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const v = e.target as HTMLVideoElement;
+        if (e.isIntersecting) void v.play().catch(() => {});
+        else v.pause();
+      }
+    }, { threshold: 0.4 });
+    document.querySelectorAll<HTMLVideoElement>('.match video').forEach((v) => io.observe(v));
+  }
+</script>
+
+<style>
+  .match { border-top: 1px solid rgba(130, 150, 230, 0.16); background: #0c1330; padding: clamp(64px, 9vw, 120px) clamp(20px, 4vw, 72px); }
+  .head { margin-bottom: clamp(28px, 4vw, 48px); }
+  .grid { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, minmax(220px, 30vh)); gap: 12px; }
+  .grid li { position: relative; overflow: hidden; border-radius: 6px; background: #070b18; }
+  .t-chat { grid-column: span 2; grid-row: span 2; }
+  .t-trails { grid-column: span 2; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 50px 22px 20px; background: linear-gradient(0deg, rgba(4, 6, 12, 0.88), rgba(4, 6, 12, 0)); }
+  .cap strong { display: block; font: 400 clamp(20px, 1.8vw, 28px)/1 var(--display); color: #fff; }
+  .cap span { display: block; margin-top: 8px; color: #d5dcfa; font-size: 15px; }
+  .t-stickers, .t-room { background: #101a3c; }
+  .t-stickers .cap, .t-room .cap { background: none; }
+
+  .wheel { position: absolute; left: 50%; top: 38%; width: min(52%, 170px); aspect-ratio: 1; translate: -50% -50%; }
+  .wheel span {
+    position: absolute; left: 50%; top: 50%; width: 27%; aspect-ratio: 1; margin: -13.5% 0 0 -13.5%;
+    transform: rotate(var(--a)) translate(118%) rotate(calc(var(--a) * -1));
+    border-radius: 50%; padding: 3px; border: 2px solid transparent;
+    animation: pick 9.6s infinite; animation-delay: calc(var(--i) * 1.2s);
+  }
+  .wheel :global(img) { width: 100%; height: 100%; object-fit: contain; }
+  @keyframes pick { 0%, 12.4% { border-color: var(--gold); scale: 1.18; } 12.5%, 100% { border-color: transparent; scale: 1; } }
+
+  .room { position: absolute; left: 50%; top: 38%; width: min(56%, 180px); translate: -50% -50%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .room span { position: relative; aspect-ratio: 1; border-radius: 46% 46% 38% 38%; background: var(--c); animation: bob 2.8s infinite ease-in-out; animation-delay: calc(var(--i) * -0.23s); }
+  .room span::after { content: ''; position: absolute; left: 34%; right: 10%; top: 34%; height: 24%; border-radius: 6px; background: #0b1020; }
+  .room span:nth-child(n + 7)::after { left: 10%; right: 34%; }
+  @keyframes bob { 50% { translate: 0 -5px; } }
+
+  /* Phones: the same moments, one at a time, swiped sideways. */
+  @media (max-width: 899px) {
+    .match { padding: 56px 0; }
+    .head { padding: 0 20px; }
+    .grid { grid-template-columns: none; grid-template-rows: none; grid-auto-flow: column; grid-auto-columns: 80vw; gap: 12px; padding: 0 20px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+    .grid::-webkit-scrollbar { display: none; }
+    .grid li { height: 64svh; scroll-snap-align: center; border-radius: 18px; }
+    .t-chat, .t-trails { grid-column: auto; grid-row: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { .wheel span, .room span { animation: none; } }
+</style>

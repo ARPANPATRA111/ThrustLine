@@ -4,11 +4,11 @@ import { GAME_URL } from '../config';
 
 /** One clip per map. Wide screens get the landscape cut, phones held upright the vertical one. */
 const clips = [
-  { id: 'rig', map: 'RIG-7' },
-  { id: 'sky', map: 'SKYREACH' },
-  { id: 'cryo', map: 'CRYO-12' },
-  { id: 'kiln', map: 'KILN-3' },
-  { id: 'helios', map: 'HELIOS-9' },
+  { id: 'rig', map: 'RIG-7', mode: 'Red vs Blue' },
+  { id: 'sky', map: 'SKYREACH', mode: 'Free-for-all' },
+  { id: 'cryo', map: 'CRYO-12', mode: '6 vs 6' },
+  { id: 'kiln', map: 'KILN-3', mode: 'Free-for-all' },
+  { id: 'helios', map: 'HELIOS-9', mode: 'Free-for-all' },
 ];
 ---
 
@@ -18,11 +18,14 @@ const clips = [
     <video class="clip" muted playsinline preload="none"></video>
   </div>
   <div class="veil" aria-hidden="true"></div>
+  <div class="hud-corners wide-only" aria-hidden="true"></div>
+
+  <p class="readout" aria-live="polite"><i></i><span class="r-map">{clips[0].map}</span><span class="r-mode">{clips[0].mode}</span></p>
 
   <div class="dock">
     <div class="pitch">
       <h1 class="mark">THRUSTLINE</h1>
-      <p class="line">Jetpack fights over an acid sea. Free, in your browser.</p>
+      <p class="line">Jetpack fights over an acid sea. Free, right in your browser.</p>
       <div class="actions">
         <a class="btn primary lg" href={GAME_URL}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>
@@ -36,7 +39,7 @@ const clips = [
       <ol class="reel" aria-label="Maps in this reel">
         {clips.map((c, i) => (
           <li>
-            <button type="button" data-clip={c.id} aria-label={`Watch ${c.map}`} aria-current={i === 0 ? 'true' : undefined}>
+            <button type="button" data-clip={c.id} data-map={c.map} data-mode={c.mode} aria-label={`Watch ${c.map}`} aria-current={i === 0 ? 'true' : undefined}>
               <span>{c.map}</span>
               <i><b></b></i>
             </button>
@@ -49,6 +52,7 @@ const clips = [
       </button>
     </div>
   </div>
+  <a class="cue wide-only" href="#modes" aria-label="Scroll to the modes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg></a>
 </section>
 
 <script>
@@ -57,11 +61,14 @@ const clips = [
   const tabs = [...root.querySelectorAll<HTMLButtonElement>('.reel button')];
   const fills = tabs.map((t) => t.querySelector<HTMLElement>('b')!);
   const soundBtn = root.querySelector<HTMLButtonElement>('.sound')!;
+  const rMap = root.querySelector<HTMLElement>('.r-map')!;
+  const rMode = root.querySelector<HTMLElement>('.r-mode')!;
   const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !!conn?.saveData;
-  const FADE = 0.7;
+  const FADE = 0.8;
+  const wide = () => innerWidth >= innerHeight * 0.9;
 
-  let cut = innerWidth >= innerHeight * 0.9 ? 'l' : 'v';
+  let cut = wide() ? 'l' : 'v';
   let index = 0;
   let live = a;
   let spare = b;
@@ -70,26 +77,27 @@ const clips = [
   let visible = true;
 
   const src = (i: number) => `/media/play/${cut}-${tabs[i].dataset.clip}`;
-  const mark = (i: number) => tabs.forEach((t, k) => {
-    if (k === i) t.setAttribute('aria-current', 'true');
-    else t.removeAttribute('aria-current');
-    fills[k].style.transform = 'scaleX(0)';
-  });
-
+  function mark(i: number): void {
+    tabs.forEach((t, k) => {
+      if (k === i) t.setAttribute('aria-current', 'true');
+      else t.removeAttribute('aria-current');
+      fills[k].style.transform = 'scaleX(0)';
+    });
+    rMap.textContent = tabs[i].dataset.map ?? '';
+    rMode.textContent = tabs[i].dataset.mode ?? '';
+  }
   function load(v: HTMLVideoElement, i: number): void {
     v.poster = `${src(i)}.webp`;
     v.src = `${src(i)}.mp4`;
     v.muted = !sound;
   }
-
   /** Crossfade to clip `i` on the hidden video, then swap roles. */
   function show(i: number): void {
     if (switching) return;
     switching = true;
     index = i;
     mark(i);
-    // A rotated phone gets the other cut from the next clip on.
-    cut = innerWidth >= innerHeight * 0.9 ? 'l' : 'v';
+    cut = wide() ? 'l' : 'v';
     load(spare, i);
     const go = () => {
       spare.classList.add('on');
@@ -102,10 +110,9 @@ const clips = [
     if (still) { go(); return; }
     void spare.play().then(go, go);
   }
-
   function tick(): void {
     const d = live.duration;
-    if (d && !still) {
+    if (d && visible) {
       fills[index].style.transform = `scaleX(${Math.min(1, live.currentTime / d)})`;
       if (live.currentTime > d - FADE && !switching) show((index + 1) % tabs.length);
     }
@@ -118,7 +125,7 @@ const clips = [
       visible = e.isIntersecting;
       if (visible) void live.play().catch(() => {});
       else live.pause();
-    }, { threshold: 0.2 }).observe(root);
+    }, { threshold: 0.15 }).observe(root);
     document.addEventListener('visibilitychange', () => { if (document.hidden) live.pause(); else if (visible) void live.play().catch(() => {}); });
     requestAnimationFrame(tick);
   }
@@ -133,48 +140,71 @@ const clips = [
 </script>
 
 <style>
-  .theater { position: relative; isolation: isolate; height: 100svh; min-height: 560px; overflow: hidden; background: var(--bg1); }
+  .theater { position: relative; isolation: isolate; height: 100svh; min-height: 600px; overflow: hidden; background: #000; }
   .stage, .clip, .veil { position: absolute; inset: 0; }
-  .clip { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.7s ease; }
-  .clip.on { opacity: 1; }
-  /* Only enough shade for the type in the corner to read; the footage stays bright. */
-  .veil { background: linear-gradient(0deg, rgba(5, 8, 15, 0.78) 0%, rgba(5, 8, 15, 0) 38%), linear-gradient(180deg, rgba(5, 8, 15, 0.55) 0%, rgba(5, 8, 15, 0) 18%); }
+  .clip { width: 100%; height: 100%; object-fit: cover; opacity: 0; scale: 1.04; transition: opacity 0.8s ease, scale 6s linear; }
+  .clip.on { opacity: 1; scale: 1; }
+  .veil { background: linear-gradient(0deg, rgba(4, 6, 12, 0.85) 0%, rgba(4, 6, 12, 0) 42%), linear-gradient(180deg, rgba(4, 6, 12, 0.6) 0%, rgba(4, 6, 12, 0) 20%); }
+  .hud-corners { inset: 84px 24px 24px; }
+
+  .readout {
+    position: absolute; z-index: 2; left: 48px; top: 104px; display: flex; align-items: center; gap: 12px;
+    font: 600 14px/1 var(--ui); color: #fff; letter-spacing: 0.04em;
+  }
+  .readout i { width: 9px; height: 9px; border-radius: 50%; background: #ff4d6d; box-shadow: 0 0 0 0 rgba(255, 77, 109, 0.6); animation: live 1.8s infinite; }
+  .r-map { font-family: var(--display); font-weight: 400; font-size: 15px; }
+  .r-mode { color: #c9d1f5; padding-left: 12px; border-left: 1px solid rgba(238, 242, 255, 0.35); }
+  @keyframes live { 70%, 100% { box-shadow: 0 0 0 9px rgba(255, 77, 109, 0); } }
 
   .dock {
-    position: absolute; left: 0; right: 0; bottom: 0; z-index: 1;
-    display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
-    padding: 0 var(--gutter) clamp(24px, 5vh, 44px);
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 32px;
+    padding: 0 48px 56px;
   }
-  .mark { font: 400 clamp(26px, 3vw, 40px)/1 var(--display); letter-spacing: 0.06em; color: #fff; }
-  .line { margin-top: 10px; max-width: 34ch; font-size: clamp(16px, 1.5vw, 19px); color: #dfe5ff; }
-  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+  .mark { font: 400 clamp(28px, 2.6vw, 38px)/1 var(--display); letter-spacing: 0.08em; color: #fff; }
+  .line { margin-top: 12px; max-width: 32ch; font-size: 18px; color: #e3e8ff; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 
-  .controls { display: flex; align-items: flex-end; gap: 14px; }
-  .reel { list-style: none; display: flex; gap: 6px; }
+  .controls { display: flex; align-items: flex-end; gap: 16px; }
+  .reel { list-style: none; display: flex; gap: 8px; }
   .reel button {
-    display: grid; gap: 8px; width: 92px; padding: 6px 0; border: 0; background: none; cursor: pointer;
-    font: 600 12px/1 var(--ui); letter-spacing: 0.04em; color: rgba(238, 242, 255, 0.55); text-align: left;
+    display: grid; gap: 9px; width: 104px; padding: 6px 0; border: 0; background: none; cursor: pointer;
+    font: 400 13px/1 var(--display); letter-spacing: 0.04em; color: rgba(238, 242, 255, 0.5); text-align: left; transition: color 0.2s;
   }
   .reel button[aria-current='true'], .reel button:hover { color: #fff; }
-  .reel i { display: block; height: 3px; background: rgba(238, 242, 255, 0.25); overflow: hidden; }
-  .reel b { display: block; height: 100%; background: var(--cyan); transform: scaleX(0); transform-origin: left; }
-  .reel button[aria-current='true'] b { background: #fff; }
+  .reel i { display: block; height: 3px; background: rgba(238, 242, 255, 0.22); overflow: hidden; }
+  .reel b { display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: left; }
   .sound {
-    display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; cursor: pointer;
-    border: 1px solid rgba(238, 242, 255, 0.35); background: rgba(5, 8, 15, 0.45); color: #fff;
+    display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; cursor: pointer;
+    border: 1px solid rgba(238, 242, 255, 0.4); background: rgba(4, 6, 12, 0.45); color: #fff; transition: background 0.2s;
   }
+  .sound:hover { background: rgba(34, 211, 238, 0.25); }
   .sound svg { width: 20px; height: 20px; }
   .sound .on, .sound[aria-pressed='true'] .off { display: none; }
   .sound[aria-pressed='true'] .on { display: block; }
+  .cue { position: absolute; z-index: 3; left: 50%; bottom: 18px; translate: -50% 0; color: rgba(238, 242, 255, 0.7); animation: nudge 2s infinite ease-in-out; }
+  .cue svg { width: 30px; height: 30px; }
+  @keyframes nudge { 50% { translate: -50% 6px; } }
 
-  @media (max-width: 900px) {
-    .dock { flex-direction: column; align-items: stretch; }
-    .controls { justify-content: space-between; }
-    .reel button { width: auto; flex: 1; font-size: 11px; }
-    .reel { flex: 1; }
-  }
-  @media (max-width: 520px) {
+  /* Phones: the clip fills the screen upright, everything you need sits under your thumb. */
+  @media (max-width: 899px) {
+    .theater { min-height: 560px; }
+    .veil { background: linear-gradient(0deg, rgba(4, 6, 12, 0.92) 0%, rgba(4, 6, 12, 0.55) 30%, rgba(4, 6, 12, 0) 55%), linear-gradient(180deg, rgba(4, 6, 12, 0.6) 0%, rgba(4, 6, 12, 0) 16%); }
+    .readout { left: 20px; top: 84px; font-size: 13px; }
+    .dock { flex-direction: column-reverse; align-items: stretch; gap: 18px; padding: 0 20px calc(24px + env(safe-area-inset-bottom, 0px)); }
+    .controls { align-items: center; }
+    .reel { flex: 1; gap: 5px; }
+    .reel li { flex: 1; }
+    .reel button { width: 100%; }
     .reel span { display: none; }
-    .actions .btn { flex: 1; }
+    .sound { width: 40px; height: 40px; }
+    .mark { font-size: 26px; }
+    .line { font-size: 16px; }
+    .actions { display: grid; grid-template-columns: 1fr; margin-top: 18px; }
+    .actions .btn { width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .clip { transition: opacity 0.2s; scale: 1; }
+    .cue, .readout i { animation: none; }
   }
 </style>

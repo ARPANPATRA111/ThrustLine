@@ -1,0 +1,119 @@
+---
+const maps = [
+  { id: 'rig', name: 'RIG-7', line: 'Long catwalks over a low acid pit. The classic.' },
+  { id: 'helios', name: 'HELIOS-9', line: 'Two shores and an acid well to fight across.' },
+  { id: 'kiln', name: 'KILN-3', line: 'Tunnels and a furnace hall. Close fights only.' },
+  { id: 'sky', name: 'SKYREACH', line: 'No ground at all. Islands over the acid sea.' },
+  { id: 'cryo', name: 'CRYO-12', line: 'Twin towers joined by bridges over a chasm.' },
+];
+---
+
+<section class="maps" aria-labelledby="maps-title">
+  <div class="head">
+    <h2 id="maps-title" class="sec-title">Five rigs, one acid sea</h2>
+    <p class="sec-line">Each map plays its own way. Rooms can rotate through all of them.</p>
+  </div>
+
+  <!-- Wide: five panels side by side; the one you point at opens up. -->
+  <ul class="panels wide-only">
+    {maps.map((m, i) => (
+      <li class:list={{ on: i === 0 }} tabindex="0" aria-label={`${m.name}: ${m.line}`}>
+        <video muted loop playsinline preload="none" poster={`/media/play/l-${m.id}.webp`} aria-hidden="true">
+          <source src={`/media/play/l-${m.id}.mp4`} type="video/mp4" />
+        </video>
+        <div class="label">
+          <strong>{m.name}</strong>
+          <span>{m.line}</span>
+        </div>
+      </li>
+    ))}
+  </ul>
+
+  <!-- Phones: a column of upright clips, each playing as it reaches the middle. -->
+  <ul class="stack narrow-only">
+    {maps.map((m) => (
+      <li>
+        <video muted loop playsinline preload="none" poster={`/media/play/v-${m.id}.webp`} aria-hidden="true">
+          <source src={`/media/play/v-${m.id}.mp4`} type="video/mp4" />
+        </video>
+        <div class="label">
+          <strong>{m.name}</strong>
+          <span>{m.line}</span>
+        </div>
+      </li>
+    ))}
+  </ul>
+</section>
+
+<script>
+  const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches || !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  const panels = document.querySelector<HTMLElement>('.maps .panels');
+  if (panels) {
+    const items = [...panels.querySelectorAll<HTMLLIElement>('li')];
+    let active = 0;
+    let seen = false;
+    let held = false;
+    const open = (i: number) => {
+      active = i;
+      items.forEach((li, k) => {
+        li.classList.toggle('on', k === i);
+        const v = li.querySelector('video')!;
+        if (k === i && seen && !quiet) void v.play().catch(() => {});
+        else v.pause();
+      });
+    };
+    items.forEach((li, i) => {
+      li.addEventListener('mouseenter', () => { held = true; open(i); });
+      li.addEventListener('focus', () => { held = true; open(i); });
+    });
+    panels.addEventListener('mouseleave', () => { held = false; });
+    new IntersectionObserver(([e]) => {
+      seen = e.isIntersecting;
+      open(active);
+    }, { threshold: 0.3 }).observe(panels);
+    // Left alone, the panels take turns.
+    setInterval(() => { if (seen && !held && !quiet) open((active + 1) % items.length); }, 6000);
+  }
+  const stack = document.querySelector<HTMLElement>('.maps .stack');
+  if (stack && !quiet) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const v = e.target.querySelector('video')!;
+        if (e.isIntersecting) void v.play().catch(() => {});
+        else v.pause();
+      }
+    }, { threshold: 0.65 });
+    stack.querySelectorAll('li').forEach((li) => io.observe(li));
+  }
+</script>
+
+<style>
+  .maps { border-top: 1px solid rgba(130, 150, 230, 0.16); background: var(--bg1); padding: clamp(64px, 9vw, 120px) 0; }
+  .head { padding: 0 clamp(20px, 4vw, 72px); margin-bottom: clamp(28px, 4vw, 48px); }
+
+  /* ---- Wide */
+  .panels { list-style: none; display: flex; gap: 10px; height: min(74vh, 720px); padding: 0 clamp(20px, 4vw, 72px); }
+  .panels li {
+    position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; border-radius: 6px; background: #000; cursor: pointer; outline: none;
+    transition: flex-grow 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .panels li.on { flex-grow: 4.2; }
+  .panels li:focus-visible { box-shadow: 0 0 0 2px var(--cyan); }
+  .panels video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(0.6) brightness(0.55); transition: filter 0.8s; }
+  .panels li.on video { filter: none; }
+  .panels .label { position: absolute; left: 0; right: 0; bottom: 0; padding: 60px 26px 24px; background: linear-gradient(0deg, rgba(4, 6, 12, 0.88), rgba(4, 6, 12, 0)); }
+  .panels strong { display: block; font: 400 clamp(18px, 1.6vw, 26px)/1 var(--display); color: #fff; white-space: nowrap; }
+  .panels li:not(.on) strong { writing-mode: vertical-rl; rotate: 180deg; position: absolute; left: 50%; bottom: 26px; translate: -50% 0; }
+  .panels span { display: block; margin-top: 10px; max-width: 38ch; color: #d5dcfa; font-size: 16px; opacity: 0; transition: opacity 0.4s 0.3s; }
+  .panels li.on span { opacity: 1; }
+
+  /* ---- Phones */
+  .stack { list-style: none; display: grid; gap: 14px; padding: 0 20px; }
+  .stack li { position: relative; height: 62svh; border-radius: 18px; overflow: hidden; background: #000; }
+  .stack video { width: 100%; height: 100%; object-fit: cover; }
+  .stack .label { position: absolute; left: 0; right: 0; bottom: 0; padding: 60px 20px 20px; background: linear-gradient(0deg, rgba(4, 6, 12, 0.9), rgba(4, 6, 12, 0)); }
+  .stack strong { display: block; font: 400 28px/1 var(--display); color: #fff; }
+  .stack span { display: block; margin-top: 8px; color: #d5dcfa; font-size: 15px; }
+
+  @media (prefers-reduced-motion: reduce) { .panels li, .panels video, .panels span { transition: none; } }
+</style>

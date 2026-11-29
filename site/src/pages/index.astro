@@ -1,8 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import Theater from '../components/Theater.astro';
-import ModeStrip from '../components/ModeStrip.astro';
-import Moments from '../components/Moments.astro';
+import Hazard from '../components/Hazard.astro';
+import ModesSection from '../components/ModesSection.astro';
+import MapsSection from '../components/MapsSection.astro';
+import MatchSection from '../components/MatchSection.astro';
+import DevicesSection from '../components/DevicesSection.astro';
 import FinalPlay from '../components/FinalPlay.astro';
 import { DESCRIPTION, GAME_URL, REPO_URL, SITE_URL } from '../config';
 
@@ -31,7 +34,11 @@ const jsonLd = [
 
 <Base title="THRUSTLINE: Free Multiplayer Jetpack Shooter" jsonLd={jsonLd} overlayHeader>
   <Theater />
-  <ModeStrip />
-  <Moments />
+  <Hazard />
+  <ModesSection />
+  <MapsSection />
+  <MatchSection />
+  <Hazard />
+  <DevicesSection />
   <FinalPlay />
 </Base>

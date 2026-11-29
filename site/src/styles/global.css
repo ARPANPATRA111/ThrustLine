@@ -133,3 +133,24 @@ ul, ol { margin: 0; padding: 0; }
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   .js [data-reveal] { opacity: 1; transform: none; }
 }
+
+/* ---------- Game chrome shared by sections ---------- */
+/* HUD corner brackets over a video, as the game frames its own screens. */
+.hud-corners {
+  --hc: rgba(238, 242, 255, 0.85); --hl: 26px;
+  position: absolute; inset: 14px; pointer-events: none; z-index: 2;
+  background:
+    linear-gradient(var(--hc), var(--hc)) left top / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) left top / 2px var(--hl) no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right top / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right top / 2px var(--hl) no-repeat,
+    linear-gradient(var(--hc), var(--hc)) left bottom / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) left bottom / 2px var(--hl) no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right bottom / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right bottom / 2px var(--hl) no-repeat;
+}
+.sec-title { font: 400 clamp(32px, 4.2vw, 56px)/1.02 var(--display); color: #fff; letter-spacing: 0.01em; text-wrap: balance; }
+.sec-line { margin-top: 14px; max-width: 46ch; font-size: clamp(16px, 1.4vw, 19px); color: var(--soft); }
+/* Only one of these renders at a time: wide screens and phones get their own layouts. */
+@media (max-width: 899px) { .wide-only { display: none !important; } }
+@media (min-width: 900px) { .narrow-only { display: none !important; } }
