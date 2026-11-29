@@ -22,11 +22,13 @@ export class EmoteWheel {
   private sel = -1;
   private sticky = false;
 
-  constructor(private wheel: HTMLElement, private button: HTMLElement, private names: readonly string[], images: string[], private opts: WheelOptions) {
+  /** `images` gives each item a picture; without one the item shows its name. */
+  constructor(private wheel: HTMLElement, private button: HTMLElement, private names: readonly string[], images: readonly string[] | null, private opts: WheelOptions) {
     const n = names.length;
     wheel.innerHTML = names.map((name, i) => {
       const a = -90 + (360 / n) * i;
-      return `<button type="button" data-emote="${i}" role="menuitem" aria-label="${name}" style="--a:${a}deg"><img src="${images[i]}" alt="" draggable="false"></button>`;
+      const face = images ? `<img src="${images[i]}" alt="" draggable="false">` : `<span>${name}</span>`;
+      return `<button type="button" data-emote="${i}" role="menuitem" aria-label="${name}" style="--a:${a}deg"${images ? '' : ' class="text"'}>${face}</button>`;
     }).join('') + '<span class="ew-label"></span>';
     this.items = [...wheel.querySelectorAll<HTMLButtonElement>('button[data-emote]')];
     this.label = wheel.querySelector('.ew-label')!;

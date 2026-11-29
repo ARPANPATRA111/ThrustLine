@@ -158,3 +158,14 @@ Every deviation from the build brief, and every non-obvious choice, one line eac
 - Stickers use a hold-and-slide wheel · the tray needed two taps and covered the scoreboard; a direction from the press point works wherever the wheel lands, and a quick tap still opens it for tapping.
 - Network callbacks and the frame loop are wrapped so one bad row or frame is logged instead of stopping the game · only a steady stream of errors asks the player to reload. The last 20 errors stay in `localStorage` (`tl:errors`) for bug reports.
 - Anti-cheat scores the refusals the server already makes, rather than trusting anything the client says about itself · lag causes a few corrections and a cheat causes them constantly, so a decaying score separates the two. Refusals that lag alone produces (late packets, a target that moved behind cover) weigh nothing. Suspensions and the score live in private tables, and the player is removed by a scheduled reducer so the sync that caught them can finish cleanly.
+
+## Round 8: staying, playing together and moderating
+
+- Daily challenges are picked from a fixed pool by the UTC date, the same for everyone · nothing has to be scheduled or stored per day, and players can compare notes. Progress only moves when a round pays out, in the same reducer, so it cannot drift from XP.
+- Progress codes link a device to another device's profile instead of copying it · both devices then share one profile, so playing on either keeps it current. The code is made in the browser and kept privately on the server, so only the player who made it can pass it on, and whatever the new device had earned on its own is added in, not lost.
+- Trails are cosmetic only and checked against the owner's level on the server · they cannot change how a match plays, so they are safe to unlock by level.
+- Quick chat sends one of eight fixed lines · free text would need moderation, and a line index is one byte. In team matches the client only shows lines from your own team.
+- Reports raise the anti-cheat score but never suspend on their own · a group could otherwise report someone out of the game. Only refused moves and shots can push a player over the limit.
+- Spectating needs no server support · rooms are public rows already, so a watcher subscribes to a room by its code without taking a seat or counting toward the player limit.
+- The killcam replays what this client drew in the last two seconds · a true server-side replay would need every client's history; the local recording shows the same fight from the killer's position at no network cost.
+- Crash reports go to a private table with an hourly limit per player and only the newest thousand kept · enough to spot patterns without becoming a log store, and nothing leaves the game's own server.

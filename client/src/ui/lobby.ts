@@ -24,6 +24,8 @@ export interface LobbyActions {
   send(mode: number, roundSec: number, teams: boolean, rules: Rules, match: Match): void;
   kick(target: Identity): void;
   moveTeam(target: Identity): void;
+  friend(target: Identity, name: string): void;
+  isFriend(key: string): boolean;
   click(): void;
 }
 
@@ -68,11 +70,12 @@ export class LobbyView {
     // Kick / move buttons inside the player list (event delegation: the list is re-rendered).
     $('lobby-players').addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
-      if (!btn || !this.host) return;
-      const p = this.players.find((q) => q.identity.toHexString() === btn.dataset.id);
-      if (!p) return;
+      const p = this.players.find((q) => q.identity.toHexString() === btn?.dataset.id);
+      if (!btn || !p) return;
       this.act.click();
-      if (btn.dataset.act === 'kick') this.act.kick(p.identity);
+      if (btn.dataset.act === 'friend') this.act.friend(p.identity, p.name);
+      else if (!this.host) return;
+      else if (btn.dataset.act === 'kick') this.act.kick(p.identity);
       else this.act.moveTeam(p.identity);
     });
   }
@@ -136,6 +139,7 @@ export class LobbyView {
     const initial = escapeHtml(p.name.replace(/^CPU /, '').charAt(0).toUpperCase() || '?');
     // Host tools: move to the other team, remove from the room (not on your own row).
     let tools = '';
+    if (!p.isBot && key !== myKey && !this.act.isFriend(key)) tools += `<button class="row-btn" data-act="friend" data-id="${key}" title="Add friend" aria-label="Add ${escapeHtml(p.name)} as a friend"><svg class="ic"><use href="#i-friend" /></svg></button>`;
     if (this.host) {
       if (room.teams) tools += `<button class="row-btn" data-act="move" data-id="${key}" title="Move to the other team" aria-label="Move ${escapeHtml(p.name)} to the other team"><svg class="ic"><use href="#i-swap" /></svg></button>`;
       if (key !== myKey) tools += `<button class="row-btn danger" data-act="kick" data-id="${key}" title="Remove from room" aria-label="Remove ${escapeHtml(p.name)}"><svg class="ic"><use href="#i-close" /></svg></button>`;

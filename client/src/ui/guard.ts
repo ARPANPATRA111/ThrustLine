@@ -9,6 +9,7 @@ const FATAL_COUNT = 60;
 const seen = new Set<string>();
 const recent: number[] = [];
 let fatal: ((message: string) => void) | null = null;
+let sink: ((place: string, message: string) => void) | null = null;
 let fatalShown = false;
 
 function remember(where: string, message: string): void {
@@ -26,6 +27,7 @@ export function reportError(where: string, e: unknown): void {
     seen.add(key);
     console.error(`[thrustline] ${where}`, e);
     remember(where, message);
+    try { sink?.(where, message); } catch { /* reporting must never throw */ }
   }
   const now = performance.now();
   recent.push(now);
@@ -45,6 +47,11 @@ export function guard<A extends unknown[]>(where: string, fn: (...args: A) => vo
       reportError(where, e);
     }
   };
+}
+
+/** Where the first report of each error goes besides the console (the server). */
+export function setErrorSink(fn: (place: string, message: string) => void): void {
+  sink = fn;
 }
 
 /** The last errors this device saw, newest last. */

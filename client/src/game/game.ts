@@ -6,7 +6,7 @@ import * as C from '@shared/config';
 import { MAPS, MAP_H, MAP_NAMES, MAP_W, PICKUP_DROP, PICKUP_SHIELD, inZone, movesAround } from '@shared/map';
 import { fuseTicks, grenadePath } from '@shared/grenade';
 import { GRENADES, NADE_EMP, NADE_IMPACT, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_SMG, W_SNIPER, canThrow, effectiveNade, isGun, pickupActive } from '@shared/weapons';
-import type { BoomEv, EmoteEv, Flag, Grenade, Hill, HitEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, Pstate, Room, ShotEv } from '../module_bindings/types';
+import type { BoomEv, ChatEv, EmoteEv, Flag, Grenade, Hill, HitEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, Pstate, Room, ShotEv } from '../module_bindings/types';
 import type { Net } from '../net/connection';
 import type { TimeSync } from '../net/timesync';
 import { LagEstimator, SnapshotBuffer, type Sample } from '../net/interp';
@@ -14,6 +14,7 @@ import { Radar, type RadarEntry } from '../render/radar';
 import type { Atlas } from '../render/atlas';
 import { THEMES, type Rect, acidRects, bakeMap, makeAcid, makeParallaxTextures } from '../render/mapbake';
 import { stickerTextures } from '../render/stickers';
+import { ChatBubble } from '../render/bubble';
 import { Particles } from '../render/particles';
 import { Effects } from '../render/effects';
 import { SoldierView, TEAM_COLORS, TEAM_CSS, TEAM_NAMES, playerColor, playerCss } from '../render/soldier';
@@ -107,6 +108,28 @@ interface EmoteView {
   follow: boolean;
 }
 
+/** A quick-chat line above a player. */
+interface ChatView {
+  line: number;
+  bubble: ChatBubble;
+  started: number;
+  until: number;
+  x: number;
+  y: number;
+}
+
+/** One drawn frame of the match, kept for the killcam. */
+interface TapeFrame {
+  dt: number;
+  bodies: { key: string; x: number; y: number; aim: number; vx: number; flags: number; weapon: number }[];
+  /** x0, y0, x1, y1, colour, width for each tracer that started this frame. */
+  tracers: number[];
+}
+
+const TAPE_SEC = 3;
+const KILLCAM_SPEED = 0.8;
+const CHAT_SHOW_SEC = 2.4;
+
 /** Drawn size of an emote sticker in world pixels. */
 const EMOTE_PX = 96;
 
@@ -179,6 +202,20 @@ export class Game implements WorldView {
   private grenadeLayer = new Container();
   private playerLayer = new Container();
   private emoteLayer = new Container();
+  private chats = new Map<string, ChatView>();
+  /** Watching a room without a seat in it: whose view the camera follows. */
+  spectating = false;
+  spectateKey = '';
+  /** The last few seconds as drawn, and the killcam replaying them. */
+  private tape: TapeFrame[] = [];
+  private tapeTracers: number[] = [];
+  private tapeLayer = new Container();
+  private tapeViews = new Map<string, SoldierView>();
+  private killcam: { frames: TapeFrame[]; i: number; acc: number; killer: string } | null = null;
+  /** What the player has done this match, for the training checklist. */
+  did = { moved: false, flew: false, fired: false, threw: false, knifed: false };
+  /** Called when a killcam starts, finishes or is skipped. */
+  onKillcamChange: () => void = () => {};
   private particles: Particles;
   private effects: Effects;
   private localView: SoldierView | null = null;
@@ -246,7 +283,7 @@ export class Game implements WorldView {
     this.acidSheet.visible = false;
     this.hillGfx.visible = false;
     this.world.addChild(
-      this.mapLayer, this.acidLayer, this.hillGfx, this.baseGfx, this.pickupLayer, this.grenadeLayer, this.playerLayer, this.flagLayer, this.emoteLayer, this.acidSheet,
+      this.mapLayer, this.acidLayer, this.hillGfx, this.baseGfx, this.pickupLayer, this.grenadeLayer, this.playerLayer, this.tapeLayer, this.flagLayer, this.emoteLayer, this.acidSheet,
       this.particles.normal, this.aimLine, this.effects.layer, this.particles.additive, this.effects.textLayer,
     );
     this.radar = new Radar(this.tex);
@@ -260,6 +297,7 @@ export class Game implements WorldView {
       damage: (x, y, amount, killed) => this.effects.damageNumber(x, y, amount, killed ? 0xff4d6d : 0xffffff),
       ring: (x, y, radius, color) => this.effects.ring(x, y, radius, color, 0.5, true),
       color: (i, team) => playerColor(i, team),
+      trail: (x, y, trail, right) => this.trailPuff(x, y, trail, right),
     }, MAPS[0]);
     this.playerLayer.addChild(this.demo.root);
     this.setMap(0);
@@ -324,6 +362,12 @@ export class Game implements WorldView {
     this.pickups.clear();
     for (const em of this.emotes.values()) em.sprite.destroy();
     this.emotes.clear();
+    for (const c of this.chats.values()) c.bubble.destroy();
+    this.chats.clear();
+    this.endKillcam(false);
+    this.tape = [];
+    this.spectating = false;
+    this.spectateKey = '';
     this.deathSpot = null;
     this.localEmoteAt = 0;
     this.hill = null;
@@ -669,6 +713,7 @@ export class Game implements WorldView {
     const tr = tracerStyle(e.weapon);
     for (let i = 0; i + 1 < e.ends.length; i += 2) {
       this.effects.tracer(e.x0, e.y0, e.ends[i], e.ends[i + 1], tr.color, tr.width, tr.fadeMs);
+      this.tapeTracers.push(e.x0, e.y0, e.ends[i], e.ends[i + 1], tr.color, tr.width);
       this.sparks(e.ends[i], e.ends[i + 1], 0xcfd8ff, 2);
     }
     const ang = e.ends.length >= 2 ? Math.atan2(e.ends[1] - e.y0, e.ends[0] - e.x0) : 0;
@@ -711,6 +756,7 @@ export class Game implements WorldView {
     this.hud.killFeed(self ? '' : killer?.name ?? '?', css(killer), e.cause, victim?.name ?? '?', css(victim), e.teamkill);
     const pos = this.positionOf(vKey);
     if (pos) this.deathBurst(pos.x, pos.y, this.colorOf(vKey));
+    if (vKey === this.net.myKey && !self && kKey !== vKey) this.startKillcam(kKey);
     if (vKey === this.net.myKey) {
       this.killedBy = self ? (e.cause === C.CAUSE_ACID ? 'Dissolved in acid' : 'Blown up by your own grenade') : `Eliminated by ${killer?.name ?? '?'}`;
       const hp = killer?.alive ? Math.ceil(killer.hp) : 0;
@@ -895,6 +941,148 @@ export class Game implements WorldView {
     this.emotes.delete(key);
   }
 
+  /** A quick-chat line from someone in the room. Team matches keep lines within the team. */
+  onChat(e: ChatEv): void {
+    if (!this.room || e.roomId !== this.room.id) return;
+    const myTeam = this.localRow?.team ?? 0;
+    if (e.team !== 0 && !this.spectating && e.team !== myTeam) return;
+    this.showChat(e.identity.toHexString(), e.line);
+  }
+
+  /** Show our own line at once; the server's copy reaches everyone else. */
+  localChat(line: number): void {
+    this.showChat(this.net.myKey, line);
+  }
+
+  private showChat(key: string, line: number): void {
+    const text = C.QUICK_CHAT[line];
+    if (!text) return;
+    let c = this.chats.get(key);
+    if (!c) {
+      c = { line, bubble: new ChatBubble(), started: 0, until: 0, x: 0, y: 0 };
+      this.emoteLayer.addChild(c.bubble.root);
+      this.chats.set(key, c);
+    }
+    c.line = line;
+    c.bubble.set(text, this.colorOf(key));
+    c.started = performance.now();
+    c.until = c.started + CHAT_SHOW_SEC * 1000;
+    const pos = this.positionOf(key) ?? (key === this.net.myKey ? this.deathSpot : null);
+    if (pos) { c.x = pos.x; c.y = pos.y; }
+  }
+
+  private updateChats(nowMs: number): void {
+    for (const [key, c] of this.chats) {
+      if (nowMs >= c.until) {
+        c.bubble.destroy();
+        this.chats.delete(key);
+        continue;
+      }
+      const pos = this.rowOf(key)?.alive ? this.positionOf(key) : null;
+      if (pos) { c.x = pos.x; c.y = pos.y; }
+      // Above the sticker, so both can show at once.
+      c.bubble.pose(c.x, c.y - 74, (nowMs - c.started) / 1000, (c.until - nowMs) / 1000);
+    }
+  }
+
+  /** A puff of trail colour behind a soldier who is jetting. */
+  private trailPuff(x: number, y: number, trail: number, facingRight: boolean): void {
+    const t = C.TRAILS[trail];
+    if (!t || trail === 0 || Math.random() > this.particleScale * 0.5) return;
+    const nx = x + (facingRight ? -10 : 10);
+    this.particles.emit({ tex: this.tex.dot, x: nx, y: y - 16, vx: (Math.random() - 0.5) * 40, vy: 90 + Math.random() * 60, life: 0.45, scale0: 0.55, scale1: 0.1, color: t.color, additive: true, drag: 2 });
+  }
+
+  /** Is the killcam on screen? */
+  get inKillcam(): boolean {
+    return this.killcam !== null;
+  }
+
+  private startKillcam(killer: string): void {
+    let secs = 0;
+    let from = this.tape.length;
+    while (from > 0 && secs < 2) secs += this.tape[--from].dt;
+    if (secs < 0.5) return;
+    this.killcam = { frames: this.tape.slice(from), i: 0, acc: 0, killer };
+    this.playerLayer.visible = false;
+    this.emoteLayer.visible = false;
+    this.tapeLayer.visible = true;
+    this.hud.showBanner('KILLCAM', '#ff4d6d', 1.2);
+    this.onKillcamChange();
+  }
+
+  skipKillcam(): void {
+    this.endKillcam(true);
+  }
+
+  private endKillcam(notify: boolean): void {
+    for (const v of this.tapeViews.values()) v.destroy();
+    this.tapeViews.clear();
+    this.playerLayer.visible = true;
+    this.emoteLayer.visible = true;
+    this.tapeLayer.visible = false;
+    if (!this.killcam) return;
+    this.killcam = null;
+    if (this.deathSpot) this.camera.snapTo(this.deathSpot.x, this.deathSpot.y);
+    if (notify) this.onKillcamChange();
+  }
+
+  /** Play the tape back a little slower, following the player who got us. */
+  private stepKillcam(dt: number): void {
+    const kc = this.killcam!;
+    kc.acc += dt * KILLCAM_SPEED;
+    while (kc.i < kc.frames.length - 1 && kc.acc >= kc.frames[kc.i].dt) {
+      kc.acc -= kc.frames[kc.i].dt;
+      kc.i++;
+      const tr = kc.frames[kc.i].tracers;
+      for (let j = 0; j + 5 < tr.length; j += 6) this.effects.tracer(tr[j], tr[j + 1], tr[j + 2], tr[j + 3], tr[j + 4], tr[j + 5], 160);
+    }
+    const f = kc.frames[kc.i];
+    const seen = new Set<string>();
+    for (const b of f.bodies) {
+      seen.add(b.key);
+      let v = this.tapeViews.get(b.key);
+      if (!v) {
+        const row = this.rowOf(b.key);
+        v = new SoldierView(this.tex, row?.name ?? '', row?.colorIdx ?? 0);
+        v.setColor(row?.colorIdx ?? 0, this.teams ? row?.team ?? 0 : 0, false);
+        this.tapeLayer.addChild(v.root);
+        this.tapeViews.set(b.key, v);
+      }
+      v.root.visible = true;
+      v.update(b.x, b.y, b.aim, b.vx, b.flags, b.weapon, dt * KILLCAM_SPEED, false, false, 0);
+      if (b.key === kc.killer) this.camera.follow(b.x, b.y - C.PLAYER_H / 2, b.aim, b.weapon === W_SNIPER, dt);
+    }
+    for (const [key, v] of this.tapeViews) if (!seen.has(key)) v.root.visible = false;
+    if (kc.i >= kc.frames.length - 1) this.endKillcam(true);
+  }
+
+  /** Keep the last few seconds of what was drawn. */
+  private recordTape(dt: number): void {
+    const bodies: TapeFrame['bodies'] = [];
+    const local = this.local;
+    if (local?.alive && this.localView?.root.visible) {
+      const b = local.body;
+      bodies.push({ key: this.net.myKey, x: this.localView.root.x, y: this.localView.root.y, aim: local.aim, vx: b.vx, flags: (b.grounded ? C.FLAG_GROUNDED : 0) | (b.jetting ? C.FLAG_JETTING : 0), weapon: local.weapon });
+    }
+    for (const r of this.remotes.values()) {
+      if (!r.view.root.visible) continue;
+      bodies.push({ key: r.key, x: r.s.x, y: r.s.y, aim: r.s.aim, vx: r.s.vx, flags: r.s.flags, weapon: r.s.weapon });
+    }
+    this.tape.push({ dt, bodies, tracers: this.tapeTracers });
+    this.tapeTracers = [];
+    let secs = 0;
+    for (let i = this.tape.length - 1; i >= 0; i--) {
+      secs += this.tape[i].dt;
+      if (secs > TAPE_SEC) { this.tape.splice(0, i); break; }
+    }
+  }
+
+  /** Spectators: the players the camera can follow, in a stable order. */
+  spectateTargets(): { key: string; name: string }[] {
+    return [...this.remotes.values()].filter((r) => r.row.alive).map((r) => ({ key: r.key, name: r.row.name })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   // ------------------------------------------------------------------ helpers for events
 
   private rowOf(key: string): Player | undefined {
@@ -984,6 +1172,7 @@ export class Game implements WorldView {
         for (let i = 0; i + 1 < ends.length; i += 2) {
           const tr = tracerStyle(w);
           this.effects.tracer(ox, oy, ends[i], ends[i + 1], tr.color, tr.width, tr.fadeMs);
+          this.tapeTracers.push(ox, oy, ends[i], ends[i + 1], tr.color, tr.width);
           if (wallHits[i / 2]) this.sparks(ends[i], ends[i + 1], 0xcfd8ff, 3);
         }
         const a = this.local ? this.local.aim : 0;
@@ -1055,6 +1244,12 @@ export class Game implements WorldView {
         const w = this.camera.screenToWorld(sx, sy);
         return Math.atan2(w.y - local.centerY, w.x - local.body.x);
       }, local.aim);
+      const d = this.did;
+      if (this.input.moveX !== 0) d.moved = true;
+      if (local.body.jetting) d.flew = true;
+      if (this.input.fire || this.input.firePressed) d.fired = true;
+      if (this.input.grenade) d.threw = true;
+      if (this.input.melee) d.knifed = true;
     }
     this.acc += dt;
     let steps = 0;
@@ -1091,6 +1286,7 @@ export class Game implements WorldView {
         const bounty = this.localRow.streak >= C.BOUNTY_STREAK;
         this.localView.update(x, y, local.aim, b.vx, flags, local.weapon, dt, bounty, Number(this.localRow.spawnProtectUntilMicros) / 1000 > now, this.localRow.shield / C.SHIELD_MAX);
         this.localView.refreshColor(this.localRow.colorIdx, bounty);
+        if (b.jetting) this.trailPuff(x, y, this.localRow.trail, Math.cos(local.aim) >= 0);
         if (now < local.empUntilMs && Math.random() < dt * 16) this.sparks(x, y - 30, 0x67e8f9, 1);
         this.aimLine.position.set(x, y - 30);
         this.aimLine.rotation = local.aim;
@@ -1125,6 +1321,7 @@ export class Game implements WorldView {
       const bounty = r.row.streak >= C.BOUNTY_STREAK;
       if (bounty !== r.bounty) { r.bounty = bounty; r.view.refreshColor(r.row.colorIdx, bounty); }
       r.view.update(r.s.x, r.s.y, r.s.aim, r.s.vx, r.s.flags, r.s.weapon, dt, bounty, Number(r.row.spawnProtectUntilMicros) / 1000 > now, r.row.shield / C.SHIELD_MAX);
+      if (r.s.flags & C.FLAG_JETTING) this.trailPuff(r.s.x, r.s.y, r.row.trail, Math.cos(r.s.aim) >= 0);
       if (now < Number(r.row.empUntilMicros) / 1000 && Math.random() < dt * 16) this.sparks(r.s.x, r.s.y - 30, 0x67e8f9, 1);
     }
 
@@ -1213,8 +1410,16 @@ export class Game implements WorldView {
 
     // --- Camera, world transform, parallax ---
     this.updateEmotes(pnow);
+    this.updateChats(pnow);
+    if (playing && !this.killcam) this.recordTape(dt);
     const cam = this.camera;
-    if ((!local || !local.alive || !playing) && this.running) {
+    if (this.spectating && !this.remotes.get(this.spectateKey)?.row.alive) this.spectateKey = this.spectateTargets()[0]?.key ?? '';
+    const watched = this.spectating ? this.remotes.get(this.spectateKey) : undefined;
+    if (this.killcam) {
+      this.stepKillcam(dt);
+    } else if (watched?.hasSample && watched.row.alive && playing) {
+      cam.follow(watched.s.x, watched.s.y - C.PLAYER_H / 2, watched.s.aim, watched.s.weapon === W_SNIPER, dt);
+    } else if ((!local || !local.alive || !playing) && this.running) {
       cam.hold(dt);
       // Dead: the view stays on the death spot for the whole respawn wait, unless the player
       // pans away with the movement controls to see what is going on.
@@ -1474,6 +1679,9 @@ export class Game implements WorldView {
       renderer: this.app.renderer.name,
       camera: { x: cam.x, y: cam.y, left: cam.left, top: cam.top, right: cam.right, bottom: cam.bottom, zoom: cam.zoom },
       deathSpot: this.deathSpot,
+      chats: [...this.chats.entries()].map(([key, c]) => ({ key, line: c.line })),
+      killcam: this.killcam !== null,
+      spectating: this.spectating ? this.spectateKey : null,
       emotes: [...this.emotes.entries()].map(([key, em]) => ({
         key, index: em.index, x: em.x, y: em.y, follow: em.follow, ...toScreen(em.x, em.y - 44),
       })),

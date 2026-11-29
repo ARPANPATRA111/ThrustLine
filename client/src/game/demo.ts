@@ -8,6 +8,7 @@ import { fuseTicks, grenadePath } from '@shared/grenade';
 import { GRENADES, PRIMARIES, WEAPONS, W_KNIFE, W_SNIPER, defaultWeapon, nadeOptions } from '@shared/weapons';
 import { SoldierView } from '../render/soldier';
 import { stickerTextures } from '../render/stickers';
+import { ChatBubble } from '../render/bubble';
 import { randomCallsign } from '../ui/howto';
 import { Actor, type FxSink, type SimRules, type Target, type WorldView } from './actor';
 import { BotBrain } from './bot';
@@ -15,6 +16,12 @@ import { BotBrain } from './bot';
 const STEP = 1 / C.SIM_HZ;
 const RESPAWN_MS = 2500;
 const EMOTE_PX = 96;
+const CHAT_SEC = 2.4;
+/** Quick-chat lines (indexes into C.QUICK_CHAT) a CPU pilot might call out. */
+const HELP = 0;
+const ATTACK = 1;
+const ON_MY_WAY = 3;
+const NICE_SHOT = 4;
 
 /** Drawing hooks into the real game's effect layers. Nothing here makes a sound. */
 export interface DemoFx {
@@ -27,6 +34,7 @@ export interface DemoFx {
   damage(x: number, y: number, amount: number, killed: boolean): void;
   ring(x: number, y: number, radius: number, color: number): void;
   color(colorIdx: number, team: number): number;
+  trail(x: number, y: number, trail: number, facingRight: boolean): void;
 }
 
 export interface DemoOptions {
@@ -39,7 +47,7 @@ export interface DemoOptions {
 /** Something worth hearing, for anyone recording the match (see `events`). */
 export interface DemoEvent {
   t: number;
-  kind: 'shot' | 'boom' | 'death' | 'knife' | 'emote';
+  kind: 'shot' | 'boom' | 'death' | 'knife' | 'emote' | 'chat';
   x: number;
   y: number;
   weapon: number;
@@ -54,6 +62,9 @@ interface Pilot {
   lastHitAt: number;
   sticker: Sprite;
   stickerAt: number;
+  trail: number;
+  bubble: ChatBubble;
+  chatAt: number;
 }
 
 interface Nade {
@@ -101,7 +112,7 @@ export class DemoMatch implements WorldView {
     this.opts = next;
     this.mode = this.opts.mode;
     this.rules = { ...this.rules, teams: this.opts.teams, botSkill: this.opts.skill };
-    for (const p of this.pilots) { p.view.destroy(); p.sticker.destroy(); }
+    for (const p of this.pilots) { p.view.destroy(); p.sticker.destroy(); p.bubble.destroy(); }
     this.pilots = [];
     for (let i = 0; i < this.opts.pilots; i++) {
       const actor = new Actor(new Identity(BigInt(0xde70 + i)), null);
@@ -114,7 +125,11 @@ export class DemoMatch implements WorldView {
       sticker.anchor.set(0.5, 1);
       sticker.visible = false;
       this.stickerLayer.addChild(sticker);
-      const p: Pilot = { actor, brain: new BotBrain(), view, hp: C.MAX_HP, respawnAt: 0, lastHitAt: 0, sticker, stickerAt: -1e9 };
+      const bubble = new ChatBubble();
+      bubble.root.visible = false;
+      this.stickerLayer.addChild(bubble.root);
+      const trail = Math.floor(Math.random() * C.TRAILS.length);
+      const p: Pilot = { actor, brain: new BotBrain(), view, hp: C.MAX_HP, respawnAt: 0, lastHitAt: 0, sticker, stickerAt: -1e9, trail, bubble, chatAt: -1e9 };
       actor.fx = this.sink(p);
       this.pilots.push(p);
     }
@@ -150,6 +165,14 @@ export class DemoMatch implements WorldView {
     a.grenades = 2;
     p.hp = C.MAX_HP;
     p.brain = new BotBrain();
+    if (Math.random() < 0.15) this.chat(p, Math.random() < 0.5 ? ATTACK : ON_MY_WAY);
+  }
+
+  private chat(p: Pilot, line: number): void {
+    if (this.clock - p.chatAt < 4000) return;
+    p.bubble.set(C.QUICK_CHAT[line], this.colorOf(p));
+    p.chatAt = this.clock;
+    this.log('chat', p.actor.body.x, p.actor.centerY, line);
   }
 
   private log(kind: DemoEvent['kind'], x: number, y: number, weapon = 0): void {
@@ -214,6 +237,7 @@ export class DemoMatch implements WorldView {
     victim.lastHitAt = this.clock;
     by.lastHitAt = this.clock;
     const killed = victim.hp <= 0;
+    if (!killed && victim.hp < 40 && by !== victim && Math.random() < 0.3) this.chat(victim, HELP);
     if (by !== victim) {
       this.fx.sparks(x, y, this.colorOf(victim), 5);
       this.fx.damage(x, y - 20, Math.round(dmg), killed);
@@ -222,10 +246,15 @@ export class DemoMatch implements WorldView {
     victim.actor.alive = false;
     victim.respawnAt = this.clock + RESPAWN_MS;
     victim.sticker.visible = false;
+    victim.bubble.root.visible = false;
     this.fx.death(victim.actor.body.x, victim.actor.centerY, this.colorOf(victim));
     this.log('death', victim.actor.body.x, victim.actor.centerY);
-    // Winners like to say so.
+    // Winners like to say so, and teammates nearby agree.
     if (by !== victim && Math.random() < 0.4) this.emote(by, Math.floor(Math.random() * C.EMOTES.length));
+    if (by !== victim && this.opts.teams && Math.random() < 0.35) {
+      const mate = this.pilots.find((q) => q !== by && q.actor.alive && q.actor.team === by.actor.team && Math.hypot(q.actor.body.x - by.actor.body.x, q.actor.body.y - by.actor.body.y) < 700);
+      if (mate) this.chat(mate, NICE_SHOT);
+    }
     // Stay on the winner of the fight for a moment.
     if (this.star === victim) this.setStar(by, 3500);
   }
@@ -259,7 +288,11 @@ export class DemoMatch implements WorldView {
       const y = a.prevY + (b.y - a.prevY) * alpha;
       const flags = (b.grounded ? C.FLAG_GROUNDED : 0) | (b.jetting ? C.FLAG_JETTING : 0);
       p.view.update(x, y, a.aim, b.vx, flags, a.weapon, dt, false, false, 0);
+      if (b.jetting) this.fx.trail(x, y, p.trail, Math.cos(a.aim) >= 0);
       this.drawSticker(p, x, y);
+      const chatAge = (this.clock - p.chatAt) / 1000;
+      p.bubble.root.visible = chatAge < CHAT_SEC;
+      if (p.bubble.root.visible) p.bubble.pose(x, y - C.PLAYER_H / 2 - 74, chatAge, CHAT_SEC - chatAge);
     }
   }
 

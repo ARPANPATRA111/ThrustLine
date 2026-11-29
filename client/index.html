@@ -53,6 +53,13 @@
       <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 7v5l3 3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><path d="M8 9.5h8M8 12.5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 4h11l-2 4 2 4H6" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-friend" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.5" fill="currentColor"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0z" fill="currentColor"/><path d="M19 8v6M16 11h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></symbol>
+      <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21a8 8 0 0 1 16 0z" fill="currentColor"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
       <symbol id="i-rotate" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8 3.5a9 9 0 0 1 9 1.5l-1.5.5M16 20.5a9 9 0 0 1-9-1.5l1.5-.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></symbol>
     </svg>
 
@@ -90,16 +97,19 @@
             <input id="in-name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Callsign" />
             <button id="btn-dice" class="btn ghost icon" title="Random callsign" aria-label="Random callsign"><svg class="ic"><use href="#i-dice" /></svg></button>
           </div>
+          <div id="train-hint" class="train-hint hidden"><span>New here? Learn the controls in a two-minute round against easy CPUs.</span><button id="btn-train-hint" class="btn secondary sm">Try it</button></div>
           <button id="btn-quick" class="btn primary xl"><svg class="ic"><use href="#i-bolt" /></svg>Quick Play</button>
           <div class="divider"><span>or play with friends</span></div>
           <button id="btn-create" class="btn secondary lg"><svg class="ic"><use href="#i-plus" /></svg>Create room</button>
           <div class="field-row">
             <input id="in-code" class="code-in" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
             <button id="btn-join" class="btn secondary"><svg class="ic"><use href="#i-enter" /></svg>Join</button>
+            <button id="btn-watch" class="btn ghost icon" title="Watch this room without playing" aria-label="Watch this room"><svg class="ic"><use href="#i-eye" /></svg></button>
           </div>
           <div class="foot-row">
-            <button id="btn-howto" class="btn ghost sm"><svg class="ic"><use href="#i-help" /></svg>How to play</button>
-            <button id="btn-season" class="btn ghost sm"><svg class="ic"><use href="#i-trophy" /></svg>Season</button>
+            <button id="btn-howto" class="btn ghost sm"><svg class="ic"><use href="#i-help" /></svg>Help</button>
+            <button id="btn-training" class="btn ghost sm"><svg class="ic"><use href="#i-target" /></svg>Training</button>
+            <button id="btn-season" class="btn ghost sm"><svg class="ic"><use href="#i-person" /></svg>Profile</button>
             <button id="btn-settings" class="btn ghost sm"><svg class="ic"><use href="#i-gear" /></svg>Settings</button>
           </div>
           <p id="conn-status" class="status"></p>
@@ -124,6 +134,7 @@
         <div class="card players-card">
           <div class="card-title"><svg class="ic"><use href="#i-users" /></svg>Players<span id="lobby-count" class="count">1/12</span></div>
           <ul id="lobby-players" class="plist"></ul>
+          <button id="btn-invite-friends" class="btn ghost sm hidden"><svg class="ic"><use href="#i-friend" /></svg>Invite friends</button>
           <button id="btn-switch-team" class="btn secondary sm hidden"><svg class="ic"><use href="#i-swap" /></svg>Switch team</button>
           <div id="bot-row" class="bot-row">
             <button id="btn-addbot" class="btn ghost sm"><svg class="ic"><use href="#i-cpu" /></svg>Add CPU</button>
@@ -221,6 +232,14 @@
         </div>
       </div>
       <div id="debug" class="debug hidden"></div>
+      <div id="spec-bar" class="spec-bar">
+        <button id="btn-spec-prev" class="icon-btn" aria-label="Previous player"><svg class="ic"><use href="#i-back" /></svg></button>
+        <span><small>WATCHING</small><b id="spec-name">-</b></span>
+        <button id="btn-spec-next" class="icon-btn" aria-label="Next player"><svg class="ic"><use href="#i-next" /></svg></button>
+        <button id="btn-spec-leave" class="btn ghost sm">Leave</button>
+      </div>
+      <button id="btn-skip-killcam" class="btn ghost sm skip-killcam hidden">Skip killcam</button>
+      <ol id="training" class="training hidden"></ol>
     </section>
 
     <!-- Respawn overlay -->
@@ -298,6 +317,7 @@
         <div id="end-actions" class="row hidden">
           <button id="btn-again" class="btn primary lg"><svg class="ic"><use href="#i-reload" /></svg>Play again</button>
           <button id="btn-to-lobby" class="btn secondary">Lobby now</button>
+          <button id="btn-regroup" class="btn secondary hidden"><svg class="ic"><use href="#i-users" /></svg>Play again with this group</button>
           <button id="btn-end-leave" class="btn ghost"><svg class="ic"><use href="#i-back" /></svg>Leave</button>
         </div>
       </div>
@@ -358,7 +378,7 @@
                 <div class="kgroup"><div class="krow"><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><small>Move · W fly · S drop</small></div>
                 <div class="kgroup"><div class="mouse"><span class="lmb"></span><span class="rmb"></span></div><small>Aim · Left fire · Right knife</small></div>
                 <div class="kgroup"><div class="krow"><kbd>E</kbd><kbd>R</kbd></div><small>Fire · Knife</small></div>
-                <div class="kgroup"><div class="krow"><kbd>Q</kbd><kbd>G</kbd><kbd>F</kbd><kbd>T</kbd></div><small>Emote · Grenade · Swap · Reload</small></div>
+                <div class="kgroup"><div class="krow"><kbd>Q</kbd><kbd>C</kbd><kbd>G</kbd><kbd>F</kbd><kbd>T</kbd></div><small>Sticker · Chat · Grenade · Swap · Reload</small></div>
                 <div class="kgroup"><div class="krow"><kbd class="wide">Space</kbd></div><small>Jetpack (tap = hop)</small></div>
               </div>
               <small class="muted">Keys can be changed in Settings. Number keys 1 to 4 send a sticker. Gamepads work too: left stick moves, right stick aims, RT fires, A or LB jets, RB throws, LT knife, X reloads, Y swaps, B emotes.</small>
@@ -370,7 +390,7 @@
                 <div class="ph-stick r"><span>AIM</span><i class="arr out">PUSH = FIRE</i></div>
                 <div class="ph-btns"><svg class="ic"><use href="#i-reload" /></svg><svg class="ic"><use href="#i-swap" /></svg><svg class="ic"><use href="#i-grenade" /></svg><svg class="ic"><use href="#i-knife" /></svg></div>
               </div>
-              <small class="muted">Hold the emote button beside the leaderboard and slide to a sticker</small>
+              <small class="muted">Hold the sticker or chat button beside the leaderboard and slide to pick</small>
             </div>
           </div>
         </div>
@@ -397,25 +417,71 @@
       </div>
     </section>
 
-    <!-- Season board -->
+    <!-- Profile: challenges, trails, friends, season, devices -->
     <section id="scr-season" class="overlay center hidden">
       <div class="card season-card">
         <div class="panel-head">
-          <h2 id="season-title">Season</h2>
+          <div class="tabs" id="profile-tabs">
+            <button data-tab="daily" class="tab on">Daily</button>
+            <button data-tab="trails" class="tab">Trails</button>
+            <button data-tab="friends" class="tab">Friends</button>
+            <button data-tab="season" class="tab">Season</button>
+            <button data-tab="devices" class="tab">Devices</button>
+          </div>
           <button id="btn-season-close" class="btn ghost icon" aria-label="Close"><svg class="ic"><use href="#i-close" /></svg></button>
         </div>
-        <p class="muted small">Points come from rounds with other people in the room. The board restarts every month.</p>
-        <p id="season-empty" class="muted">Nobody has scored this season yet. Be the first.</p>
-        <table id="season-table" class="board hidden">
-          <thead><tr><th>#</th><th>Pilot</th><th class="num">Level</th><th class="num">Points</th></tr></thead>
-          <tbody id="season-body"></tbody>
-        </table>
+        <div class="tab-body" data-pbody="daily">
+          <p class="muted small">Three new challenges every day at midnight UTC. Finished rounds count toward them.</p>
+          <ul id="daily-list" class="daily-list"></ul>
+        </div>
+        <div class="tab-body hidden" data-pbody="trails">
+          <p class="muted small">A trail streams from your jetpack while you fly. New ones unlock as you level up.</p>
+          <div id="trail-list" class="trail-list"></div>
+        </div>
+        <div class="tab-body hidden" data-pbody="friends">
+          <p id="friends-note" class="muted small">Add people from the lobby or the scoreboard. Invite them to your room from here.</p>
+          <ul id="friend-list" class="friend-list"></ul>
+        </div>
+        <div class="tab-body hidden" data-pbody="season">
+          <h3 id="season-title">Season</h3>
+          <p class="muted small">Points come from rounds with other people in the room. The board restarts every month.</p>
+          <p id="season-empty" class="muted">Nobody has scored this season yet. Be the first.</p>
+          <table id="season-table" class="board hidden">
+            <thead><tr><th>#</th><th>Pilot</th><th class="num">Level</th><th class="num">Points</th></tr></thead>
+            <tbody id="season-body"></tbody>
+          </table>
+        </div>
+        <div class="tab-body hidden" data-pbody="devices">
+          <p class="muted small">Your progress lives on this device. To play it on another phone or computer, make a progress code here and enter it there. Keep it private: anyone with the code plays as you.</p>
+          <div class="code-box">
+            <span id="link-code" class="link-code">············</span>
+            <button id="btn-make-code" class="btn secondary sm">Show my code</button>
+          </div>
+          <div class="field-row">
+            <input id="in-link" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Code from your other device" />
+            <button id="btn-use-code" class="btn secondary">Use</button>
+          </div>
+          <p id="link-state" class="muted small"></p>
+          <button id="btn-unlink" class="btn ghost sm hidden">Stop using that progress on this device</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Report a player -->
+    <section id="scr-report" class="overlay center hidden">
+      <div class="card report-card">
+        <h2 id="report-title">Report</h2>
+        <p class="muted small">Reports go to the game's moderators with what the server saw in this match.</p>
+        <div id="report-reasons" class="report-reasons"></div>
+        <button id="btn-report-cancel" class="btn ghost">Cancel</button>
       </div>
     </section>
 
     <!-- Emote dock: outside the game screen so it stays usable while the respawn overlay is up. -->
     <div id="emote-dock" class="emote-dock hidden">
+      <button id="btn-chat" class="emote-btn" aria-label="Quick chat (C)" title="Hold and slide to a line (C)"><svg class="ic"><use href="#i-chat" /></svg></button>
       <button id="btn-emote" class="emote-btn" aria-label="Emote (Q)" title="Hold and slide to a sticker (Q)"><svg class="ic"><use href="#i-emote" /></svg></button>
+      <div id="chat-wheel" class="emote-wheel chat hidden" role="menu" aria-label="Quick chat"></div>
       <div id="emote-bar" class="emote-wheel hidden" role="menu" aria-label="Stickers"></div>
     </div>
 
