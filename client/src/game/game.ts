@@ -21,9 +21,11 @@ import type { Audio } from '../audio/audio';
 import { CAUSE_NAMES, type Hud, rankPlayers } from '../ui/hud';
 import { Actor, type ActorInput, type FxSink, type SimRules, type Target, type WorldView, emptyInput } from './actor';
 import { BotManager } from './bot';
+import { DemoMatch } from './demo';
 import { Camera } from './camera';
 import type { Input } from './input';
 import type { Quality } from '../ui/settings';
+import { guard } from '../ui/guard';
 
 const STEP = 1 / C.SIM_HZ;
 /** Gun id -> sound name (knife and frag have their own cues). */
@@ -212,6 +214,9 @@ export class Game implements WorldView {
   private qualityStep = 0;
   quality: Quality = 'auto';
   private hudTimer = 0;
+  /** CPU pilots fighting behind the menus. */
+  private demo: DemoMatch;
+  private demoMapAt = 0;
 
   constructor(
     private app: Application,
@@ -245,10 +250,23 @@ export class Game implements WorldView {
       this.particles.normal, this.aimLine, this.effects.layer, this.particles.additive, this.effects.textLayer,
     );
     this.radar = new Radar(this.tex);
+    this.demo = new DemoMatch(this.tex, {
+      tracer: (x0, y0, x1, y1, w) => { const tr = tracerStyle(w); this.effects.tracer(x0, y0, x1, y1, tr.color, tr.width, tr.fadeMs); },
+      flash: (x, y, a, big) => this.effects.flash(x, y, a, big),
+      sparks: (x, y, color, n) => this.sparks(x, y, color, n),
+      slash: (x, y, a, color) => this.effects.slash(x, y, a, color),
+      death: (x, y, color) => this.deathBurst(x, y, color),
+      explosion: (x, y, radius) => this.explosion(x, y, radius, true),
+      damage: (x, y, amount, killed) => this.effects.damageNumber(x, y, amount, killed ? 0xff4d6d : 0xffffff),
+      ring: (x, y, radius, color) => this.effects.ring(x, y, radius, color, 0.5, true),
+      color: (i, team) => playerColor(i, team),
+    }, MAPS[0]);
+    this.playerLayer.addChild(this.demo.root);
     this.setMap(0);
     app.stage.addChild(this.bg, this.world, this.radar.root);
     app.stage.visible = false;
-    app.ticker.add(() => this.frame());
+    const frame = guard('frame', () => this.frame());
+    app.ticker.add(frame);
     app.ticker.stop();
     document.addEventListener('visibilitychange', () => {
       if (!this.running && !this.attract) return;
@@ -285,7 +303,8 @@ export class Game implements WorldView {
     if (this.running) return;
     if (on) {
       this.app.stage.visible = true;
-      this.app.ticker.maxFPS = 30;
+      // The menu match plays at full rate unless this device already struggles.
+      this.app.ticker.maxFPS = this.qualityStep >= 3 ? 30 : 60;
       this.app.ticker.start();
     } else {
       this.app.ticker.stop();
@@ -319,6 +338,7 @@ export class Game implements WorldView {
     this.localRow = null;
     this.room = undefined;
     this.wasFrenzy = false;
+    this.demo.configure({ teams: false, mode: C.MODE_ARMS });
   }
 
   serverNow(): number {
@@ -345,6 +365,7 @@ export class Game implements WorldView {
     this.skyWash.alpha = theme.washAlpha;
     this.parallax[1].renderable = theme.girders;
     this.radar.setMap(id, this.map);
+    this.demo?.reset(this.map);
     this.drawHill();
     this.drawBases();
   }
@@ -391,6 +412,8 @@ export class Game implements WorldView {
     this.maxHp = r.rules.maxHp;
     this.pickupsOn = r.rules.pickups;
     this.frenzyOn = r.rules.frenzy;
+    // The lobby's background match plays what the host has picked.
+    if (r.state === 0) this.demo.configure({ teams: r.teams, mode: r.mode });
     if (prev && prev.state === 1 && r.state === 2) {
       this.audio.play('sting', 0.8);
       this.audio.setMusic(null);
@@ -933,7 +956,7 @@ export class Game implements WorldView {
     this.audio.play('alarm', 0.7, x, y, 1.7);
   }
 
-  private explosion(x: number, y: number, radius: number): void {
+  private explosion(x: number, y: number, radius: number, quiet = false): void {
     this.effects.ring(x, y, radius, 0xffd54a, 0.35);
     this.effects.ring(x, y, radius * 1.4, 0xffffff, 0.5, true);
     for (let i = 0; i < 14; i++) {
@@ -946,6 +969,7 @@ export class Game implements WorldView {
       this.particles.emit({ tex: this.tex.dot, x, y, vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, life: 0.35, scale0: 2.5, scale1: 0.5, color: 0xffb35c, additive: true, drag: 4 });
     }
     this.sparks(x, y, 0xffd54a, 14);
+    if (quiet) return;
     this.audio.play('boom', 1, x, y);
     if (this.local) {
       const d = Math.hypot(this.local.body.x - x, this.local.centerY - y);
@@ -1018,8 +1042,11 @@ export class Game implements WorldView {
     const runMul = this.mode === C.MODE_BLADES ? C.BLADES_RUN_MUL : 1;
     const fuelMul = frenzy ? C.FRENZY_FUEL_MUL : 1;
     const choosing = this.room?.state === 3;
+    const demo = !this.running && this.attract;
+    this.demo.visible = demo;
+    if (demo) this.directDemo(dt);
     // The map about to be played drifts by behind the loadout screen.
-    if (!playing && (!this.running || choosing)) this.attractCamera(dt);
+    else if (choosing) this.attractCamera(dt);
 
     // --- Fixed 60 Hz simulation with an accumulator ---
     const local = this.local;
@@ -1333,6 +1360,23 @@ export class Game implements WorldView {
       const who = this.teams ? (h.team === C.TEAM_RED ? 'RED' : 'BLUE') : this.rowOf(h.holder?.toHexString() ?? '')?.name ?? 'Someone';
       this.hud.setHill(`${who} HOLDS · ${secs}s`, 'enemy');
     }
+  }
+
+  /**
+   * Behind the menus: run the CPU match and follow whoever is fighting. Outside a room the map
+   * changes every so often; in a lobby it stays on the room's map as a preview.
+   */
+  private directDemo(dt: number): void {
+    this.demo.update(dt);
+    this.demoMapAt += dt;
+    if (!this.room && this.demoMapAt > 45) {
+      this.demoMapAt = 0;
+      this.setMap((this.mapId + 1) % MAPS.length);
+    }
+    const f = this.demo.focus();
+    // Frame the fight below the middle of the screen, where the menus leave it visible.
+    if (f) this.camera.follow(f.x, f.y - this.camera.viewH * 0.16, f.aim, false, dt);
+    else this.attractCamera(dt);
   }
 
   /** Slow, smooth drift across the map for the menu background. */

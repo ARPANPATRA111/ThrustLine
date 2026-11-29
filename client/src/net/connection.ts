@@ -1,5 +1,6 @@
 // Connection to the SpacetimeDB database: connect/reconnect, room-scoped subscriptions and
 // thin wrappers around reducer calls.
+import { guard } from '../ui/guard';
 import type { Identity } from 'spacetimedb';
 import { DbConnection, tables, type EventContext, type SubscriptionHandle } from '../module_bindings';
 import type {
@@ -54,6 +55,13 @@ export class Net {
   conn: DbConnection | null = null;
   identity: Identity | null = null;
   h: NetHandlers = {};
+  /** The handlers, each wrapped so a throw cannot break the SDK's update loop. */
+  private safe = new Proxy({} as NetHandlers, {
+    get: (_t, k: string) => {
+      const f = (this.h as Record<string, ((...a: unknown[]) => void) | undefined>)[k];
+      return f && guard(`net:${k}`, f);
+    },
+  });
   private roomSub: SubscriptionHandle | null = null;
   private roomSubId: bigint | null = null;
   /** True when this tab owns the saved identity, so its token should outlive the tab. */
@@ -161,7 +169,7 @@ export class Net {
   /** Forward row and event callbacks from the SDK to the game's handlers. */
   private register(conn: DbConnection): void {
     const db = conn.db;
-    const h = () => this.h;
+    const h = () => this.safe;
     db.room.onInsert((_c: EventContext, r) => h().roomChanged?.(r));
     db.room.onUpdate((_c: EventContext, _o, r) => h().roomChanged?.(r));
     db.room.onDelete((_c: EventContext) => h().roomChanged?.(undefined));

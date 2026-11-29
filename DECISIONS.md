@@ -149,3 +149,12 @@ Every deviation from the build brief, and every non-obvious choice, one line eac
 - CPU players moved from "steer at the goal" to a shared breadth-first field · the older approach could not get through a tunnel, and a field per goal costs the same for one bot or eight.
 - Maps stay 96 × 40 and differ by layout and palette · size is assumed by the acid, the camera and the minimap, and three very different layouts prove it was not needed for variety.
 - Progress moves between servers through a private key in the browser · tokens are signed per server, so a new server cannot verify an old identity, and the public identity alone would let anyone claim anyone's level. The key has to reach browsers before the move, so it shipped ahead of it.
+
+## Round 7: showing the game, bigger rooms and fair play
+
+- The title screen runs a real match between CPU pilots on the device · a recorded video would cost every player a download and go stale with each change; this uses the shipped physics, weapons and bot brains, needs no server, and in a lobby it previews the mode and teams the host picked. It runs at 60 fps unless the device has already dropped to a low quality step.
+- Rooms hold 12 · every map now has at least 12 spawns (RIG-7 gained four), there are 12 player colours, and a shot may claim up to 11 targets so a railgun through a full room still counts.
+- "Add CPU" keeps one connection open in advance · opening a socket and getting an identity was most of the wait, so a click now only has to join the room, and the lobby shows the new CPU at once.
+- Stickers use a hold-and-slide wheel · the tray needed two taps and covered the scoreboard; a direction from the press point works wherever the wheel lands, and a quick tap still opens it for tapping.
+- Network callbacks and the frame loop are wrapped so one bad row or frame is logged instead of stopping the game · only a steady stream of errors asks the player to reload. The last 20 errors stay in `localStorage` (`tl:errors`) for bug reports.
+- Anti-cheat scores the refusals the server already makes, rather than trusting anything the client says about itself · lag causes a few corrections and a cheat causes them constantly, so a decaying score separates the two. Refusals that lag alone produces (late packets, a target that moved behind cover) weigh nothing. Suspensions and the score live in private tables, and the player is removed by a scheduled reducer so the sync that caught them can finish cleanly.

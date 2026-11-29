@@ -559,9 +559,10 @@ Hard ~2–4 s to kill them (an aimbot would need under 1 s).
   hide when the mode doesn't use them.
 - Fullscreen on start where supported, screen wake lock during matches, safe-area insets,
   installable web app manifest.
-- **Emotes** (`emote_ev` event + Pixi sprites): eight Hinglish stickers behind the button beside
-  the leaderboard (or `Q`). The picker drops down from the button, opens only when the player asks
-  for it, and accepts a second finger while the sticks are held. The server echoes the emote to the
+- **Emotes** (`emote_ev` event + Pixi sprites): eight Hinglish stickers on a wheel behind the
+  button beside the leaderboard (or `Q`). Hold the button, slide toward a sticker and let go; a
+  quick tap opens the wheel for tapping instead. It works with a second finger while the sticks are
+  held. The server echoes the emote to the
   room; clients draw it above the sender and follow them while they are alive. While dead, the emote
   stays at the exact death spot, where the camera is also held for the whole 5 s respawn. The local
   client draws its own emote immediately, then reconciles with the server echo.
@@ -713,7 +714,7 @@ limited by distance (light in fibre covers ~200 km per millisecond, plus routing
 ### General
 
 **Q: What is your project?**
-A real-time multiplayer jetpack shooter in the browser for up to 8 players, free-for-all or
+A real-time multiplayer jetpack shooter in the browser for up to 12 players, free-for-all or
 teams, with CPU opponents. Client in TypeScript with PixiJS; server is a SpacetimeDB module; the
 physics and rules code is shared by both.
 
@@ -912,7 +913,7 @@ Maps (players by id), a ring buffer of typed arrays (snapshots), object pools (p
 tracers), a 1D `Uint8Array` for the tile grid, arrays for position history on the server.
 
 **Q: Time complexity of a shot?**
-DDA is O(tiles crossed) (at most range/32 ≈ 75 for the sniper); the slab test is O(players) (≤ 8);
+DDA is O(tiles crossed) (at most range/32 ≈ 75 for the sniper); the slab test is O(players) (≤ 12);
 a shotgun repeats this for 7 pellets.
 
 **Q: Where are the constants?**

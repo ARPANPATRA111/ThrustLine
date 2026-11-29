@@ -18,6 +18,20 @@ export const AirdropJob = __t.object("AirdropJob", {
 });
 export type AirdropJob = __Infer<typeof AirdropJob>;
 
+export const Ban = __t.object("Ban", {
+  identity: __t.identity(),
+  untilMicros: __t.i64(),
+  reason: __t.string(),
+});
+export type Ban = __Infer<typeof Ban>;
+
+export const BanJob = __t.object("BanJob", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  identity: __t.identity(),
+});
+export type BanJob = __Infer<typeof BanJob>;
+
 export const BoomEv = __t.object("BoomEv", {
   roomId: __t.u64(),
   owner: __t.identity(),
@@ -134,6 +148,7 @@ export type HitEv = __Infer<typeof HitEv>;
 export const KickEv = __t.object("KickEv", {
   to: __t.identity(),
   roomCode: __t.string(),
+  reason: __t.string(),
 });
 export type KickEv = __Infer<typeof KickEv>;
 
@@ -421,6 +436,17 @@ export const ShotIn = __t.object("ShotIn", {
   },
 });
 export type ShotIn = __Infer<typeof ShotIn>;
+
+export const Suspect = __t.object("Suspect", {
+  identity: __t.identity(),
+  name: __t.string(),
+  score: __t.f32(),
+  lastMicros: __t.i64(),
+  strikes: __t.u32(),
+  bans: __t.u32(),
+  lastReason: __t.string(),
+});
+export type Suspect = __Infer<typeof Suspect>;
 
 export const Throttle = __t.object("Throttle", {
   identity: __t.identity(),

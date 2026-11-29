@@ -56,6 +56,15 @@ export class LobbyView {
     document.querySelectorAll<HTMLInputElement>('#room-settings [data-match]').forEach((el) => {
       el.addEventListener('change', () => this.change({ match: { [el.dataset.match!]: el.checked } }));
     });
+    // Phones get two short tabs instead of one long scroll: what you play, then the house rules.
+    $('set-tabs').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-st]');
+      if (!b) return;
+      this.act.click();
+      document.querySelectorAll<HTMLButtonElement>('#set-tabs button').forEach((t) => t.classList.toggle('on', t === b));
+      $('room-settings').dataset.tab = b.dataset.st;
+      $('room-settings').scrollTop = 0;
+    });
     // Kick / move buttons inside the player list (event delegation: the list is re-rendered).
     $('lobby-players').addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
@@ -173,7 +182,7 @@ export class LobbyView {
     $('tog-ff').classList.toggle('hidden', !d.teams);
   }
 
-  render(room: Room, players: Player[], myKey: string, isHost: boolean, crownURL: string): void {
+  render(room: Room, players: Player[], myKey: string, isHost: boolean, crownURL: string, joining = 0): void {
     const id = room.id.toString();
     if (id !== this.roomId) {
       this.roomId = id;
@@ -184,7 +193,7 @@ export class LobbyView {
     this.host = isHost;
     this.players = players;
     $('lobby-code').textContent = room.code;
-    $('lobby-count').textContent = `${players.length}/${C.MAX_PLAYERS}`;
+    $('lobby-count').textContent = `${players.length + joining}/${C.MAX_PLAYERS}`;
 
     // Player slots: grouped by team in a team match; then dashed placeholders.
     let rows: string[];
@@ -198,7 +207,10 @@ export class LobbyView {
     } else {
       rows = players.map((p) => this.playerRow(room, p, myKey, crownURL));
     }
-    for (let i = players.length; i < C.MAX_PLAYERS; i++) rows.push('<li class="empty">Waiting for player…</li>');
+    // CPU players on their way in show up at once; the server row replaces them a moment later.
+    for (let i = 0; i < joining; i++) rows.push('<li class="pl joining"><span class="avatar"></span><span class="pname">CPU joining…</span></li>');
+    const open = C.MAX_PLAYERS - players.length - joining;
+    if (open > 0) rows.push(`<li class="empty">${open} open slot${open === 1 ? '' : 's'} · share the invite</li>`);
     const html = rows.join('');
     const list = $('lobby-players');
     if (list.dataset.html !== html) {

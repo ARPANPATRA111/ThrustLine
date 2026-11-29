@@ -22,8 +22,10 @@ import { ACTIONS, DEFAULT_KEYS, Input, keyLabel, type Action } from './game/inpu
 import { Hud, escapeHtml, pingClass, rankPlayers } from './ui/hud';
 import { TouchControls } from './ui/touch';
 import { LobbyView } from './ui/lobby';
+import { EmoteWheel } from './ui/emotewheel';
 import { randomCallsign, setupHowTo } from './ui/howto';
 import { loadSettings, saveSettings, type Quality } from './ui/settings';
+import { installGuards, reportError, resetFatal } from './ui/guard';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -71,6 +73,20 @@ export function toast(msg: string, kind: 'error' | 'info' = 'error'): void {
   setTimeout(() => el.remove(), 3500);
 }
 
+/** The recovery panel: shown when the game keeps failing, or the graphics device was lost. */
+function showCrash(message: string): void {
+  const el = document.getElementById('ov-crash');
+  if (!el) return;
+  document.getElementById('crash-msg')!.textContent = message;
+  el.classList.remove('hidden');
+}
+installGuards(() => showCrash('Something keeps going wrong on this device. Reloading usually fixes it, and you will rejoin your room.'));
+document.getElementById('btn-crash-reload')?.addEventListener('click', () => location.reload());
+document.getElementById('btn-crash-continue')?.addEventListener('click', () => {
+  resetFatal();
+  document.getElementById('ov-crash')?.classList.add('hidden');
+});
+
 async function boot(): Promise<void> {
   const setProgress = (f: number, text?: string) => {
     $('load-bar').style.transform = `scaleX(${f})`;
@@ -97,6 +113,13 @@ async function boot(): Promise<void> {
     height: window.innerHeight,
   });
   $('stage').appendChild(app.canvas);
+  // Phones drop the GPU context under memory pressure; give it a moment to come back.
+  app.canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    reportError('webgl', 'context lost');
+    const lost = setTimeout(() => showCrash('The graphics were reset by your device. Reload to keep playing.'), 4000);
+    app.canvas.addEventListener('webglcontextrestored', () => clearTimeout(lost), { once: true });
+  });
   console.info(`[thrustline] renderer: ${app.renderer.name}`);
   setProgress(0.1, 'Generating sprites…');
   await nextFrame();
@@ -160,16 +183,24 @@ async function boot(): Promise<void> {
   };
 
   // ---------------------------------------------------------------- emotes
-  const emoteBar = $('emote-bar');
   const emoteDock = $('emote-dock');
-  emoteBar.innerHTML = C.EMOTES.map((label, i) => {
-    const text = escapeHtml(label);
-    return `<button type="button" data-emote="${i}" role="menuitem" aria-label="${text}" title="${text}"><img src="${stickerDataURL(i)}" alt="" draggable="false"></button>`;
-  }).join('');
-  const setEmoteOpen = (open: boolean): void => {
-    emoteBar.classList.toggle('hidden', !open);
-    $('btn-emote').classList.toggle('on', open);
+  let myLevel = 1;
+  const sendEmote = (index: number): void => {
+    if (myRoom()?.state !== 1) return;
+    if (myLevel < C.STICKER_LEVELS[index]) {
+      toast(`Reach level ${C.STICKER_LEVELS[index]} to unlock that sticker`, 'info');
+      return;
+    }
+    audio.play('click');
+    game.localEmote(index); // instant locally; the server echo reaches everyone else
+    void call(net.conn?.reducers.emote({ emote: index }));
   };
+  const wheel = new EmoteWheel($('emote-bar'), $('btn-emote'), C.EMOTES, C.EMOTES.map((_, i) => stickerDataURL(i)), {
+    send: sendEmote,
+    locked: (i) => myLevel < C.STICKER_LEVELS[i],
+    click: () => audio.play('click'),
+  });
+  const setEmoteOpen = (open: boolean): void => { if (!open) wheel.close(); };
   /** The emote button lives beside the mini leaderboard, wherever that ends up on this screen. */
   function placeEmoteDock(): void {
     if (emoteDock.classList.contains('hidden') || $('scr-game').classList.contains('hidden')) return;
@@ -180,61 +211,11 @@ async function boot(): Promise<void> {
   }
   window.addEventListener('resize', placeEmoteDock);
   new ResizeObserver(placeEmoteDock).observe($('mini-board'));
-  let myLevel = 1;
   /** Dim the stickers this player has not earned yet. */
   const paintStickerLocks = (): void => {
-    emoteBar.querySelectorAll<HTMLButtonElement>('button[data-emote]').forEach((b) => {
-      const need = C.STICKER_LEVELS[Number(b.dataset.emote)];
-      b.classList.toggle('locked', myLevel < need);
-      b.title = myLevel < need ? `Reach level ${need} to unlock` : b.getAttribute('aria-label') ?? '';
-    });
+    wheel.paintLocks((i) => (myLevel < C.STICKER_LEVELS[i] ? `Reach level ${C.STICKER_LEVELS[i]} to unlock` : C.EMOTES[i]));
   };
   paintStickerLocks();
-  const sendEmote = (index: number): void => {
-    if (myRoom()?.state !== 1) return;
-    if (myLevel < C.STICKER_LEVELS[index]) {
-      toast(`Reach level ${C.STICKER_LEVELS[index]} to unlock that sticker`, 'info');
-      return;
-    }
-    audio.play('click');
-    game.localEmote(index); // instant locally; the server echo reaches everyone else
-    void call(net.conn?.reducers.emote({ emote: index }));
-    setEmoteOpen(false);
-  };
-  /**
-   * Fire on pointerdown, not click: a finger already holding a stick must not delay or swallow
-   * the tap (multi-touch), and the picker should react the instant it is touched. Keyboard
-   * activation still arrives as a click with `detail === 0`.
-   */
-  const press = (fn: () => void) => (e: Event): void => {
-    if (e.type === 'pointerdown') {
-      const pe = e as PointerEvent;
-      if (pe.pointerType === 'mouse' && pe.button !== 0) return;
-      e.preventDefault();
-      fn();
-    } else if ((e as MouseEvent).detail === 0) {
-      fn(); // keyboard Enter/Space
-    }
-  };
-  const toggleEmote = (): void => {
-    if (emoteDock.classList.contains('hidden')) return;
-    audio.play('click');
-    setEmoteOpen(emoteBar.classList.contains('hidden'));
-  };
-  const emoteBtn = $('btn-emote');
-  emoteBtn.addEventListener('pointerdown', press(toggleEmote));
-  emoteBtn.addEventListener('click', press(toggleEmote));
-  emoteBar.addEventListener('pointerdown', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-emote]');
-    if (!b) return;
-    e.preventDefault();
-    sendEmote(Number(b.dataset.emote));
-  });
-  emoteBar.addEventListener('click', (e) => {
-    if ((e as MouseEvent).detail !== 0) return; // pointer taps are handled above
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-emote]');
-    if (b) sendEmote(Number(b.dataset.emote));
-  });
 
   // ---------------------------------------------------------------- profile and season
   function renderProfile(p: Profile): void {
@@ -283,7 +264,7 @@ async function boot(): Promise<void> {
     },
     reconnected: () => void rejoinSaved(),
     kicked: (e) => {
-      toast(`The host removed you from room ${e.roomCode}`);
+      toast(e.reason || `The host removed you from room ${e.roomCode}`);
       leaveLocal(false);
     },
     pong: (e) => time.onPong(e.clientMs, e.serverMicros),
@@ -473,6 +454,7 @@ async function boot(): Promise<void> {
   let fillingRoom = false;
   function fillQuickRoom(room: Room): void {
     if (!room.quick || !isHost() || fillingRoom) return;
+    game.bots.warm();
     const total = roomPlayers().length;
     if (total < C.QUICK_MIN_PLAYERS) {
       fillingRoom = true;
@@ -488,12 +470,13 @@ async function boot(): Promise<void> {
   // ---------------------------------------------------------------- lobby
   function renderLobby(room: Room): void {
     const players = roomPlayers().sort((a, b) => (a.joinedAt.microsSinceUnixEpoch < b.joinedAt.microsSinceUnixEpoch ? -1 : 1));
-    lobby.render(room, players, net.myKey, isHost(), crownURL);
     const host = isHost();
+    if (host) game.bots.warm();
+    lobby.render(room, players, net.myKey, host, crownURL, host ? game.bots.joining : 0);
     $('btn-start').classList.toggle('hidden', !host);
     $('bot-row').classList.toggle('hidden', !host);
     $('btn-rmbot').classList.toggle('hidden', game.bots.count === 0);
-    $<HTMLButtonElement>('btn-addbot').disabled = players.length + (game.bots.count - game.bots.bots.length) >= C.MAX_PLAYERS;
+    $<HTMLButtonElement>('btn-addbot').disabled = players.length + game.bots.joining >= C.MAX_PLAYERS;
     $('lobby-wait').classList.toggle('hidden', host);
     $('btn-switch-team').classList.toggle('hidden', !room.teams);
   }
@@ -653,8 +636,7 @@ async function boot(): Promise<void> {
     if (!$('emote-dock').classList.contains('hidden')) sendEmote(settings.quickStickers[slot] ?? slot);
   };
   input.onEmote = () => {
-    if ($('emote-dock').classList.contains('hidden')) return;
-    setEmoteOpen(emoteBar.classList.contains('hidden'));
+    if (!$('emote-dock').classList.contains('hidden')) wheel.toggle();
   };
   input.onDebug = () => {
     settings.showDebug = !settings.showDebug;
@@ -813,12 +795,13 @@ async function boot(): Promise<void> {
   $('btn-switch-team').addEventListener('click', () => { audio.play('click'); void call(net.conn?.reducers.switchTeam({})); });
   $('btn-leave').addEventListener('click', () => leaveLocal(true));
   $('btn-end-leave').addEventListener('click', () => leaveLocal(true));
-  $('btn-addbot').addEventListener('click', async () => {
+  $('btn-addbot').addEventListener('click', () => {
     const room = myRoom();
-    if (!room) return;
+    if (!room || roomPlayers().length + game.bots.joining >= C.MAX_PLAYERS) return;
     audio.play('click');
-    try { await game.bots.add(room.code); } catch (e) { toast(errorText(e)); }
-    queueRoute();
+    const adding = game.bots.add(room.code);
+    queueRoute(); // the placeholder row appears now, not after the join
+    adding.catch((e) => toast(errorText(e))).finally(queueRoute);
   });
   $('btn-rmbot').addEventListener('click', () => { game.bots.removeOne(); queueRoute(); });
 
@@ -895,7 +878,8 @@ function nextFrame(): Promise<void> {
 }
 
 boot().catch((e) => {
-  console.error(e);
+  reportError('boot', e);
   const t = document.getElementById('load-text');
   if (t) t.textContent = `Failed to start: ${e instanceof Error ? e.message : e}`;
+  showCrash('THRUSTLINE could not start on this device. Check your connection and reload.');
 });
