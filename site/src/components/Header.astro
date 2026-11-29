@@ -11,13 +11,14 @@ const links = [
   { href: '/faq/', label: 'FAQ' },
 ];
 const path = Astro.url.pathname;
+const { overlay = false } = Astro.props as { overlay?: boolean };
 ---
 
-<header class="top">
+<header class:list={['top', { overlay }]}>
   <div class="wrap bar">
     <a class="brand" href="/" aria-label="THRUSTLINE home">
       <Logo />
-      <span class="word">THRUST<span>LINE</span></span>
+      <span class="word">THRUSTLINE</span>
     </a>
     <nav class="links" aria-label="Main">
       {links.map((l) => <a href={l.href} aria-current={path === l.href ? 'page' : undefined}>{l.label}</a>)}
@@ -38,6 +39,15 @@ const path = Astro.url.pathname;
   </div>
 </header>
 
+<script>
+  const top = document.querySelector<HTMLElement>('.top.overlay');
+  if (top) {
+    const set = () => top.classList.toggle('scrolled', scrollY > 40);
+    addEventListener('scroll', set, { passive: true });
+    set();
+  }
+</script>
+
 <style>
   .top {
     position: fixed; inset: 0 0 auto; z-index: 50;
@@ -50,7 +60,8 @@ const path = Astro.url.pathname;
   .bar { display: flex; align-items: center; gap: 24px; height: 68px; }
   .brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; }
   .word { font: 400 21px/1 var(--display); letter-spacing: 0.04em; }
-  .word span { color: var(--cyan); }
+  .top.overlay:not(.scrolled) { background: transparent; border-color: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .top { transition: background 0.3s, border-color 0.3s; }
   .links { display: flex; gap: 6px; margin-left: auto; }
   .links a {
     padding: 9px 12px; border-radius: 10px; text-decoration: none;

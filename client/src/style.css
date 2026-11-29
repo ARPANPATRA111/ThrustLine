@@ -82,8 +82,7 @@ h3 { font-size: 14px; color: var(--muted); }
 
 /* ---------- Logo ---------- */
 .logo { font-family: var(--display); font-size: clamp(40px, 7.5vw, 86px); line-height: 0.95; letter-spacing: 0.06em; white-space: nowrap; }
-.logo-a { color: var(--ink); text-shadow: 0 0 24px rgba(34, 211, 238, 0.35); }
-.logo-b { color: var(--cyan); text-shadow: 0 0 22px rgba(34, 211, 238, 0.4); }
+.logo-a, .logo-b { color: var(--ink); text-shadow: 0 0 24px rgba(34, 211, 238, 0.3); }
 .tagline { margin: 6px 0 0; font-weight: 700; letter-spacing: 0.32em; font-size: 12px; color: var(--muted); }
 
 /* ---------- Cards ---------- */

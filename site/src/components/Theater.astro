@@ -1,0 +1,180 @@
+---
+import PlayStoreButton from './PlayStoreButton.astro';
+import { GAME_URL } from '../config';
+
+/** One clip per map. Wide screens get the landscape cut, phones held upright the vertical one. */
+const clips = [
+  { id: 'rig', map: 'RIG-7' },
+  { id: 'sky', map: 'SKYREACH' },
+  { id: 'cryo', map: 'CRYO-12' },
+  { id: 'kiln', map: 'KILN-3' },
+  { id: 'helios', map: 'HELIOS-9' },
+];
+---
+
+<section class="theater" aria-label="THRUSTLINE gameplay">
+  <div class="stage" aria-hidden="true">
+    <video class="clip on" muted playsinline preload="auto" poster="/media/play/l-rig.webp"></video>
+    <video class="clip" muted playsinline preload="none"></video>
+  </div>
+  <div class="veil" aria-hidden="true"></div>
+
+  <div class="dock">
+    <div class="pitch">
+      <h1 class="mark">THRUSTLINE</h1>
+      <p class="line">Jetpack fights over an acid sea. Free, in your browser.</p>
+      <div class="actions">
+        <a class="btn primary lg" href={GAME_URL}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>
+          Play free
+        </a>
+        <PlayStoreButton />
+      </div>
+    </div>
+
+    <div class="controls">
+      <ol class="reel" aria-label="Maps in this reel">
+        {clips.map((c, i) => (
+          <li>
+            <button type="button" data-clip={c.id} aria-label={`Watch ${c.map}`} aria-current={i === 0 ? 'true' : undefined}>
+              <span>{c.map}</span>
+              <i><b></b></i>
+            </button>
+          </li>
+        ))}
+      </ol>
+      <button type="button" class="sound" aria-pressed="false" aria-label="Turn game sound on">
+        <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    </div>
+  </div>
+</section>
+
+<script>
+  const root = document.querySelector<HTMLElement>('.theater')!;
+  const [a, b] = [...root.querySelectorAll<HTMLVideoElement>('.clip')];
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('.reel button')];
+  const fills = tabs.map((t) => t.querySelector<HTMLElement>('b')!);
+  const soundBtn = root.querySelector<HTMLButtonElement>('.sound')!;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches || !!conn?.saveData;
+  const FADE = 0.7;
+
+  let cut = innerWidth >= innerHeight * 0.9 ? 'l' : 'v';
+  let index = 0;
+  let live = a;
+  let spare = b;
+  let switching = false;
+  let sound = false;
+  let visible = true;
+
+  const src = (i: number) => `/media/play/${cut}-${tabs[i].dataset.clip}`;
+  const mark = (i: number) => tabs.forEach((t, k) => {
+    if (k === i) t.setAttribute('aria-current', 'true');
+    else t.removeAttribute('aria-current');
+    fills[k].style.transform = 'scaleX(0)';
+  });
+
+  function load(v: HTMLVideoElement, i: number): void {
+    v.poster = `${src(i)}.webp`;
+    v.src = `${src(i)}.mp4`;
+    v.muted = !sound;
+  }
+
+  /** Crossfade to clip `i` on the hidden video, then swap roles. */
+  function show(i: number): void {
+    if (switching) return;
+    switching = true;
+    index = i;
+    mark(i);
+    // A rotated phone gets the other cut from the next clip on.
+    cut = innerWidth >= innerHeight * 0.9 ? 'l' : 'v';
+    load(spare, i);
+    const go = () => {
+      spare.classList.add('on');
+      live.classList.remove('on');
+      const old = live;
+      live = spare;
+      spare = old;
+      setTimeout(() => { old.pause(); switching = false; }, FADE * 1000);
+    };
+    if (still) { go(); return; }
+    void spare.play().then(go, go);
+  }
+
+  function tick(): void {
+    const d = live.duration;
+    if (d && !still) {
+      fills[index].style.transform = `scaleX(${Math.min(1, live.currentTime / d)})`;
+      if (live.currentTime > d - FADE && !switching) show((index + 1) % tabs.length);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  load(live, 0);
+  if (!still) {
+    new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      if (visible) void live.play().catch(() => {});
+      else live.pause();
+    }, { threshold: 0.2 }).observe(root);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) live.pause(); else if (visible) void live.play().catch(() => {}); });
+    requestAnimationFrame(tick);
+  }
+  tabs.forEach((t, i) => t.addEventListener('click', () => { if (i !== index) show(i); }));
+  soundBtn.addEventListener('click', () => {
+    sound = !sound;
+    live.muted = spare.muted = !sound;
+    soundBtn.setAttribute('aria-pressed', String(sound));
+    soundBtn.setAttribute('aria-label', sound ? 'Turn game sound off' : 'Turn game sound on');
+    if (sound && live.paused) void live.play().catch(() => {});
+  });
+</script>
+
+<style>
+  .theater { position: relative; isolation: isolate; height: 100svh; min-height: 560px; overflow: hidden; background: var(--bg1); }
+  .stage, .clip, .veil { position: absolute; inset: 0; }
+  .clip { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.7s ease; }
+  .clip.on { opacity: 1; }
+  /* Only enough shade for the type in the corner to read; the footage stays bright. */
+  .veil { background: linear-gradient(0deg, rgba(5, 8, 15, 0.78) 0%, rgba(5, 8, 15, 0) 38%), linear-gradient(180deg, rgba(5, 8, 15, 0.55) 0%, rgba(5, 8, 15, 0) 18%); }
+
+  .dock {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 1;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
+    padding: 0 var(--gutter) clamp(24px, 5vh, 44px);
+  }
+  .mark { font: 400 clamp(26px, 3vw, 40px)/1 var(--display); letter-spacing: 0.06em; color: #fff; }
+  .line { margin-top: 10px; max-width: 34ch; font-size: clamp(16px, 1.5vw, 19px); color: #dfe5ff; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+
+  .controls { display: flex; align-items: flex-end; gap: 14px; }
+  .reel { list-style: none; display: flex; gap: 6px; }
+  .reel button {
+    display: grid; gap: 8px; width: 92px; padding: 6px 0; border: 0; background: none; cursor: pointer;
+    font: 600 12px/1 var(--ui); letter-spacing: 0.04em; color: rgba(238, 242, 255, 0.55); text-align: left;
+  }
+  .reel button[aria-current='true'], .reel button:hover { color: #fff; }
+  .reel i { display: block; height: 3px; background: rgba(238, 242, 255, 0.25); overflow: hidden; }
+  .reel b { display: block; height: 100%; background: var(--cyan); transform: scaleX(0); transform-origin: left; }
+  .reel button[aria-current='true'] b { background: #fff; }
+  .sound {
+    display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; cursor: pointer;
+    border: 1px solid rgba(238, 242, 255, 0.35); background: rgba(5, 8, 15, 0.45); color: #fff;
+  }
+  .sound svg { width: 20px; height: 20px; }
+  .sound .on, .sound[aria-pressed='true'] .off { display: none; }
+  .sound[aria-pressed='true'] .on { display: block; }
+
+  @media (max-width: 900px) {
+    .dock { flex-direction: column; align-items: stretch; }
+    .controls { justify-content: space-between; }
+    .reel button { width: auto; flex: 1; font-size: 11px; }
+    .reel { flex: 1; }
+  }
+  @media (max-width: 520px) {
+    .reel span { display: none; }
+    .actions .btn { flex: 1; }
+  }
+</style>

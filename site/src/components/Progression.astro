@@ -18,17 +18,8 @@ const stickers = [
 <section class="section progression" aria-labelledby="progress-title">
   <div class="wrap split">
     <div class="copy" data-reveal>
-      <p class="kicker">Progression</p>
       <h2 id="progress-title" class="h2">Level up. <em>Talk trash.</em></h2>
-      <p class="lead">
-        Every finished round pays XP. Fire original Hinglish sticker emotes mid-match, four from the
-        start and four more as you level up, and climb a season board that crowns the top 20 every month.
-      </p>
-      <ul class="points">
-        <li><strong>XP every round</strong> for playing, kills and wins</li>
-        <li><strong>Stickers</strong> with one hold-and-slide, or the number keys</li>
-        <li><strong>Monthly season</strong> with a fresh leaderboard</li>
-      </ul>
+      <p class="lead">Rounds pay XP, levels unlock stickers and trails, and a monthly board crowns the top 20.</p>
     </div>
     <div class="marquee" data-reveal="2" aria-label="The eight sticker emotes">
       <div class="track">
@@ -47,10 +38,6 @@ const stickers = [
 
 <style>
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 56px; align-items: center; }
-  .points { list-style: none; display: grid; gap: 12px; margin-top: 28px; }
-  .points li { padding-left: 30px; position: relative; color: var(--soft); }
-  .points li::before { content: ''; position: absolute; left: 0; top: 7px; width: 14px; height: 14px; border-radius: 4px; background: var(--cyan); }
-  .points strong { color: var(--ink); }
   .marquee {
     display: grid; gap: 18px; padding: 10px 0; min-width: 0; overflow: hidden;
     mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);

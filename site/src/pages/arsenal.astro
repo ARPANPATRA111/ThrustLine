@@ -3,7 +3,7 @@ import { Image } from 'astro:assets';
 import Base from '../layouts/Base.astro';
 import PageHead from '../components/PageHead.astro';
 import Arsenal from '../components/Arsenal.astro';
-import CtaPanel from '../components/CtaPanel.astro';
+import FinalPlay from '../components/FinalPlay.astro';
 import pk0 from '../assets/game/pk0.png';
 import pk1 from '../assets/game/pk1.png';
 import pk2 from '../assets/game/pk2.png';
@@ -20,12 +20,11 @@ const pickups = [
 ---
 
 <Base title="Arsenal · THRUSTLINE" description="Every weapon in THRUSTLINE with real stats: pistol, AR, SMG, shotgun, sniper, railgun, knife, frag, impact and EMP grenades, plus health, shields and airdrops.">
-  <PageHead kicker="Arsenal" title="Same kit" accent="for everyone." lead="No unlocks, no upgrades, no pay-to-win. Skill and position decide every fight." />
+  <PageHead clip="kiln" title="Same kit" accent="for everyone." lead="No unlocks, no upgrades, no pay-to-win. Skill and position decide every fight." />
   <Arsenal />
   <section class="section" aria-labelledby="pickups-title">
     <div class="wrap">
       <div class="section-head" data-reveal>
-        <p class="kicker">Pickups</p>
         <h2 id="pickups-title" class="h2">Grab it <em>before they do.</em></h2>
       </div>
       <div class="pickups">
@@ -39,7 +38,7 @@ const pickups = [
       </div>
     </div>
   </section>
-  <CtaPanel />
+  <FinalPlay />
 </Base>
 
 <style>

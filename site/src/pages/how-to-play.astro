@@ -1,7 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import PageHead from '../components/PageHead.astro';
-import CtaPanel from '../components/CtaPanel.astro';
+import FinalPlay from '../components/FinalPlay.astro';
 
 const steps = [
   ['Open the game', 'Tap Play and then Tap to start. No download, no account.'],
@@ -29,7 +29,7 @@ const tips = [
 ---
 
 <Base title="How to Play · THRUSTLINE" description="How to play THRUSTLINE: quick start, keyboard, touch and gamepad controls, scoring and tips for the jetpack, pickups and the rising acid.">
-  <PageHead kicker="How to play" title="Ready in" accent="ten seconds." lead="Three steps to your first match, then everything you need to win it." />
+  <PageHead clip="rig" title="Ready in" accent="ten seconds." lead="Three steps to your first match, then everything you need to win it." />
 
   <section class="section tight">
     <div class="wrap steps">
@@ -40,7 +40,6 @@ const tips = [
   <section class="section" aria-labelledby="controls-title">
     <div class="wrap">
       <div class="section-head" data-reveal>
-        <p class="kicker">Controls</p>
         <h2 id="controls-title" class="h2">Play it <em>your way.</em></h2>
         <p class="lead">Every key can be remapped in Settings, and touch buttons appear only when your mode uses them.</p>
       </div>
@@ -58,20 +57,18 @@ const tips = [
   <section class="section" aria-labelledby="score-title">
     <div class="wrap two">
       <div data-reveal>
-        <p class="kicker">Scoring</p>
         <h2 id="score-title" class="h2">Most points <em>wins.</em></h2>
         <p class="lead">The highest score when the timer runs out takes the round. Ties go to kills, then fewer deaths.</p>
         <dl class="score panel">{scoring.map(([e, v]) => <div><dt>{e}</dt><dd class:list={{ neg: v.startsWith('−') }}>{v}</dd></div>)}</dl>
       </div>
       <div data-reveal="2">
-        <p class="kicker">Tips</p>
         <h2 class="h2">Fly <em>smarter.</em></h2>
         <ul class="tips">{tips.map((t) => <li>{t}</li>)}</ul>
       </div>
     </div>
   </section>
 
-  <CtaPanel />
+  <FinalPlay />
 </Base>
 
 <style>

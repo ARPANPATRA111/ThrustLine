@@ -15,6 +15,8 @@ interface Props {
   imageAlt?: string;
   jsonLd?: object[];
   noindex?: boolean;
+  /** The header floats over the page's first screen until the visitor scrolls. */
+  overlayHeader?: boolean;
 }
 
 const {
@@ -24,6 +26,7 @@ const {
   imageAlt = 'THRUSTLINE: soldiers with jetpacks fighting over a glowing acid pool',
   jsonLd = [],
   noindex = false,
+  overlayHeader = false,
 } = Astro.props;
 const canonical = new URL(Astro.url.pathname, SITE_URL).href;
 const imageUrl = new URL(image, SITE_URL).href;
@@ -63,7 +66,7 @@ const imageUrl = new URL(image, SITE_URL).href;
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <Header />
+    <Header overlay={overlayHeader} />
     <main id="main">
       <slot />
     </main>
