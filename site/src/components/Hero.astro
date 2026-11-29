@@ -3,7 +3,7 @@ import PlayStoreButton from './PlayStoreButton.astro';
 import { GAME_URL } from '../config';
 
 const facts = [
-  { n: '8', label: 'players a match' },
+  { n: '12', label: 'players a room' },
   { n: '5', label: 'maps' },
   { n: '3', label: 'objectives' },
   { n: '0', label: 'sign-ups' },
@@ -11,8 +11,8 @@ const facts = [
 ---
 
 <section class="hero" aria-labelledby="hero-title">
-  <video class="bg" muted loop playsinline preload="metadata" poster="/media/gameplay.webp" aria-hidden="true">
-    <source src="/media/gameplay.mp4" type="video/mp4" />
+  <video class="bg" muted loop playsinline preload="metadata" poster="/media/hero.webp" aria-hidden="true">
+    <source src="/media/hero.mp4" type="video/mp4" />
   </video>
   <div class="shade" aria-hidden="true"></div>
 
@@ -23,7 +23,7 @@ const facts = [
       <span class="tag">Jetpack battles over an acid sea</span>
     </h1>
     <p class="lede">
-      Up to 8 players fly, fight and capture the flag across five rigs. Play right now in your browser,
+      Up to 12 players fly, fight and capture the flag across five rigs. Play right now in your browser,
       or on Android. No sign-up, no ads.
     </p>
     <div class="ctas">
@@ -37,7 +37,7 @@ const facts = [
       {facts.map((f) => <li><strong>{f.n}</strong><span>{f.label}</span></li>)}
     </ul>
   </div>
-  <p class="live" aria-hidden="true"><span></span>Live match footage · HELIOS-9</p>
+  <p class="live" aria-hidden="true"><span></span>In-game footage · HELIOS-9</p>
 </section>
 
 <script>
@@ -67,7 +67,7 @@ const facts = [
   }
   h1 { display: grid; gap: 14px; margin-top: 22px; }
   .word { font: 400 clamp(46px, 11vw, 140px)/0.92 var(--display); letter-spacing: 0.01em; animation: up 1s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both; }
-  .w2 { background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .w2 { color: var(--cyan); }
   .tag { font: 700 clamp(13px, 1.6vw, 18px)/1.3 var(--ui); letter-spacing: 0.3em; text-transform: uppercase; color: var(--soft); animation: up 1s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both; }
   .lede { max-width: 540px; margin-top: 24px; font-size: clamp(16px, 1.6vw, 19px); color: var(--soft); animation: up 1s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both; }
   .ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; animation: up 1s cubic-bezier(0.16, 1, 0.3, 1) 0.26s both; }

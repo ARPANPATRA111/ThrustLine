@@ -1,0 +1,102 @@
+---
+import { Image } from 'astro:assets';
+import s0 from '../assets/game/sticker-0.png';
+import s1 from '../assets/game/sticker-1.png';
+import s2 from '../assets/game/sticker-2.png';
+import s3 from '../assets/game/sticker-3.png';
+import s4 from '../assets/game/sticker-4.png';
+import s5 from '../assets/game/sticker-5.png';
+import s6 from '../assets/game/sticker-6.png';
+import s7 from '../assets/game/sticker-7.png';
+
+const stickers = [
+  { src: s0, name: 'BHAI' }, { src: s1, name: 'OYE' }, { src: s2, name: 'JHAKAAS' }, { src: s3, name: 'BINDAAS' },
+  { src: s4, name: 'CHUP' }, { src: s5, name: 'DHAMAKA' }, { src: s6, name: 'KYA RE' }, { src: s7, name: 'TATA' },
+];
+---
+
+<section class="section talk" aria-labelledby="talk-title">
+  <div class="wrap split">
+    <div class="copy" data-reveal>
+      <p class="kicker">Friendly trash talk</p>
+      <h2 id="talk-title" class="h2">Hold, slide, <em>let go.</em></h2>
+      <p class="lead">
+        Press the sticker button, slide your thumb toward a sticker and release. It lands above your head
+        in one move, even with your other thumb on the stick, and even from the respawn screen.
+      </p>
+      <ul class="steps">
+        <li><b>1</b><span>Hold the button beside the scoreboard</span></li>
+        <li><b>2</b><span>Slide toward a sticker</span></li>
+        <li><b>3</b><span>Let go: everyone in the room sees it</span></li>
+      </ul>
+      <p class="note">Eight original Hinglish stickers: four from the start, four more as you level up. On a keyboard, press Q or the number keys.</p>
+    </div>
+    <div class="wheel-wrap" data-reveal="2" aria-hidden="true">
+      <div class="wheel">
+        {stickers.map((s, i) => (
+          <span class="slot" style={`--a:${-90 + i * 45}deg; --i:${i}`}>
+            <Image src={s.src} alt="" width={120} height={120} loading="lazy" />
+          </span>
+        ))}
+        <span class="thumb"></span>
+        <span class="name">
+          {stickers.map((s, i) => <b style={`--i:${i}`}>{s.name}</b>)}
+        </span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  .steps { list-style: none; display: grid; gap: 10px; margin-top: 26px; }
+  .steps li { display: flex; align-items: center; gap: 14px; color: var(--soft); }
+  .steps b { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; flex: none; font: 400 17px/1 var(--display); color: #041022; background: var(--gold); }
+  .note { margin-top: 22px; font-size: 15px; color: var(--muted); }
+
+  /* A wheel that picks a different sticker every 1.5 s, the way a thumb would. */
+  .wheel-wrap { display: grid; place-items: center; }
+  .wheel {
+    --r: clamp(118px, 15vw, 170px); --item: clamp(70px, 8.5vw, 98px);
+    position: relative; width: calc(var(--r) * 2 + var(--item) + 24px); aspect-ratio: 1; border-radius: 50%;
+    background: rgba(10, 15, 34, 0.85); border: 1px solid var(--line-strong);
+    box-shadow: 0 40px 90px -40px rgba(0, 0, 0, 0.9);
+  }
+  .slot {
+    position: absolute; left: 50%; top: 50%; width: var(--item); height: var(--item); margin: calc(var(--item) / -2);
+    border-radius: 50%; padding: 6px; border: 2px solid transparent; background: rgba(255, 255, 255, 0.05);
+    transform: rotate(var(--a)) translate(var(--r)) rotate(calc(var(--a) * -1));
+    animation: pick 12s infinite; animation-delay: calc(var(--i) * 1.5s);
+  }
+  .slot :global(img) { width: 100%; height: 100%; object-fit: contain; }
+  @keyframes pick {
+    0%, 12.5% { border-color: var(--gold); background: rgba(255, 213, 74, 0.16); scale: 1.14; }
+    13%, 100% { border-color: transparent; background: rgba(255, 255, 255, 0.05); scale: 1; }
+  }
+  .thumb {
+    position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; border-radius: 50%;
+    background: rgba(238, 242, 255, 0.85); box-shadow: 0 0 0 6px rgba(238, 242, 255, 0.18);
+    animation: aim 12s infinite steps(1);
+  }
+  @keyframes aim {
+    0% { transform: rotate(-90deg) translate(calc(var(--r) * 0.45)); }
+    12.5% { transform: rotate(-45deg) translate(calc(var(--r) * 0.45)); }
+    25% { transform: rotate(0deg) translate(calc(var(--r) * 0.45)); }
+    37.5% { transform: rotate(45deg) translate(calc(var(--r) * 0.45)); }
+    50% { transform: rotate(90deg) translate(calc(var(--r) * 0.45)); }
+    62.5% { transform: rotate(135deg) translate(calc(var(--r) * 0.45)); }
+    75% { transform: rotate(180deg) translate(calc(var(--r) * 0.45)); }
+    87.5% { transform: rotate(225deg) translate(calc(var(--r) * 0.45)); }
+  }
+  .name { position: absolute; left: 50%; top: 50%; transform: translate(-50%, 36px); font: 400 15px/1 var(--display); letter-spacing: 0.06em; color: var(--gold); }
+  .name b { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; font-weight: 400; opacity: 0; animation: label 12s infinite; animation-delay: calc(var(--i) * 1.5s); }
+  @keyframes label { 0%, 12.4% { opacity: 1; } 12.5%, 100% { opacity: 0; } }
+
+  @media (max-width: 900px) {
+    .split { grid-template-columns: 1fr; gap: 36px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .slot, .thumb, .name b { animation: none; }
+    .name b:first-child { opacity: 1; }
+  }
+</style>

@@ -14,7 +14,7 @@ export const FAQ: Faq[] = [
   },
   {
     q: 'How do I play with friends?',
-    a: 'Press Create room, then Share in the lobby and send the link to your group. Anyone who opens it lands straight in your room. Rooms hold up to 8 players, as a free-for-all or as red and blue teams.',
+    a: 'Press Create room, then Share in the lobby and send the link to your group. Anyone who opens it lands straight in your room. Rooms hold up to 12 players, as a free-for-all or as red and blue teams.',
   },
   {
     q: 'Can I play on my own?',
