@@ -10,6 +10,9 @@ import s6 from '../assets/game/sticker-6.png';
 import s7 from '../assets/game/sticker-7.png';
 
 const stickers = [s0, s1, s2, s3, s4, s5, s6, s7];
+/** A full room as the lobby shows it: six red, six blue, a few of them CPU players. */
+const red = ['Storm Viper', 'Neon Lynx', 'Acid Hawk', 'CPU Vex', 'Rogue Orbit', 'CPU Rivet'];
+const blue = ['Frost Falcon', 'Solar Drift', 'CPU Nova', 'Iron Pilot', 'Turbo Jet', 'Laser Bolt'];
 ---
 
 <section class="match" aria-labelledby="match-title">
@@ -23,21 +26,37 @@ const stickers = [s0, s1, s2, s3, s4, s5, s6, s7];
       <video muted loop playsinline preload="none" poster="/media/feat/chat.webp" aria-hidden="true"><source src="/media/feat/chat.mp4" type="video/mp4" /></video>
       <div class="cap"><strong>Quick chat</strong><span>Help, defend or attack: one swipe tells your team.</span></div>
     </li>
+
+    <li class="t-room">
+      <div class="lobby" aria-hidden="true">
+        <div class="lobby-top"><span>Room <b>KQTZ</b></span><span class="count">12 / 12</span></div>
+        <div class="teams">
+          {[red, blue].map((team, t) => (
+            <ol class:list={['team', t ? 'blue' : 'red']}>
+              {team.map((name, i) => (
+                <li style={`--d:${(i * 2 + t) * 0.28}s`}>
+                  <i>{name.replace('CPU ', '').charAt(0)}</i>
+                  <span>{name.replace('CPU ', '')}</span>
+                  {name.startsWith('CPU') && <em>CPU</em>}
+                </li>
+              ))}
+            </ol>
+          ))}
+        </div>
+      </div>
+      <div class="cap"><strong>12 to a room</strong><span>Six a side, or everyone for themselves. One link brings them in.</span></div>
+    </li>
+
     <li class="t-trails">
       <video muted loop playsinline preload="none" poster="/media/feat/trails.webp" aria-hidden="true"><source src="/media/feat/trails.mp4" type="video/mp4" /></video>
-      <div class="cap"><strong>Jetpack trails</strong><span>Unlock new colours as you level up.</span></div>
+      <div class="cap"><strong>Jetpack trails</strong><span>New colours as you level up.</span></div>
     </li>
+
     <li class="t-stickers">
-      <div class="wheel" aria-hidden="true">
-        {stickers.map((src, i) => <span style={`--a:${-90 + i * 45}deg; --i:${i}`}><Image src={src} alt="" width={96} height={96} loading="lazy" /></span>)}
+      <div class="burst" aria-hidden="true">
+        {stickers.map((src, i) => <span style={`--i:${i}`}><Image src={src} alt="" width={240} height={240} loading="lazy" /></span>)}
       </div>
       <div class="cap"><strong>Stickers</strong><span>Hold, slide, let go.</span></div>
-    </li>
-    <li class="t-room">
-      <div class="room" aria-hidden="true">
-        {Array.from({ length: 12 }, (_, i) => <span style={`--c:${i < 6 ? '#ff4d5e' : '#3d8bff'}; --i:${i}`}></span>)}
-      </div>
-      <div class="cap"><strong>12 to a room</strong><span>Six a side, or everyone for themselves.</span></div>
     </li>
   </ul>
 </section>
@@ -57,43 +76,66 @@ const stickers = [s0, s1, s2, s3, s4, s5, s6, s7];
 </script>
 
 <style>
-  .match { border-top: 1px solid rgba(130, 150, 230, 0.16); background: #0c1330; padding: clamp(64px, 9vw, 120px) clamp(20px, 4vw, 72px); }
-  .head { margin-bottom: clamp(28px, 4vw, 48px); }
-  .grid { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, minmax(220px, 30vh)); gap: 12px; }
-  .grid li { position: relative; overflow: hidden; border-radius: 6px; background: #070b18; }
+  .match { padding: clamp(64px, 8vw, 110px) clamp(20px, 4vw, 72px); border-top: 1px solid rgba(130, 150, 230, 0.16); }
+  .head { margin-bottom: clamp(24px, 3vw, 40px); }
+  .grid { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, minmax(260px, 32vh)); gap: 14px; }
+  .grid > li { position: relative; overflow: hidden; border-radius: 10px; background: rgba(12, 19, 48, 0.85); border: 1px solid rgba(130, 150, 230, 0.14); }
   .t-chat { grid-column: span 2; grid-row: span 2; }
-  .t-trails { grid-column: span 2; }
+  .t-room { grid-column: span 2; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 50px 22px 20px; background: linear-gradient(0deg, rgba(4, 6, 12, 0.88), rgba(4, 6, 12, 0)); }
+  .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 48px 20px 18px; background: linear-gradient(0deg, rgba(4, 6, 12, 0.9), rgba(4, 6, 12, 0)); }
   .cap strong { display: block; font: 400 clamp(20px, 1.8vw, 28px)/1 var(--display); color: #fff; }
-  .cap span { display: block; margin-top: 8px; color: #d5dcfa; font-size: 15px; }
-  .t-stickers, .t-room { background: #101a3c; }
-  .t-stickers .cap, .t-room .cap { background: none; }
+  .cap span { display: block; margin-top: 6px; color: #d5dcfa; font-size: 15px; }
 
-  .wheel { position: absolute; left: 50%; top: 38%; width: min(52%, 170px); aspect-ratio: 1; translate: -50% -50%; }
-  .wheel span {
-    position: absolute; left: 50%; top: 50%; width: 27%; aspect-ratio: 1; margin: -13.5% 0 0 -13.5%;
-    transform: rotate(var(--a)) translate(118%) rotate(calc(var(--a) * -1));
-    border-radius: 50%; padding: 3px; border: 2px solid transparent;
-    animation: pick 9.6s infinite; animation-delay: calc(var(--i) * 1.2s);
+  /* ---- A lobby filling up */
+  .t-room .cap { background: none; left: auto; width: 42%; top: 0; bottom: auto; padding: 22px 22px 0 0; text-align: right; }
+  .lobby { position: absolute; left: 18px; top: 18px; bottom: 18px; width: 56%; display: flex; flex-direction: column; gap: 10px; }
+  .lobby-top { display: flex; justify-content: space-between; font: 600 13px/1 var(--ui); color: var(--muted); }
+  .lobby-top b { font-family: var(--display); font-weight: 400; color: var(--gold); letter-spacing: 0.12em; }
+  .count { color: var(--acid); }
+  .teams { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
+  .team { list-style: none; display: grid; grid-auto-rows: 1fr; gap: 4px; padding: 0; margin: 0; }
+  .team li {
+    display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04);
+    box-shadow: inset 3px 0 0 var(--tc); font: 700 12px/1 var(--ui); color: #e6ebff;
+    opacity: 0; animation: join 8s infinite; animation-delay: var(--d);
   }
-  .wheel :global(img) { width: 100%; height: 100%; object-fit: contain; }
-  @keyframes pick { 0%, 12.4% { border-color: var(--gold); scale: 1.18; } 12.5%, 100% { border-color: transparent; scale: 1; } }
+  .red { --tc: #ff4d5e; }
+  .blue { --tc: #3d8bff; }
+  .team i { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 5px; background: var(--tc); color: #071022; font: 400 11px/1 var(--display); font-style: normal; }
+  .team span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .team em { margin-left: auto; font-style: normal; font-size: 9px; letter-spacing: 0.08em; color: var(--muted); border: 1px solid rgba(130, 150, 230, 0.3); border-radius: 4px; padding: 2px 4px; }
+  @keyframes join { 0% { opacity: 0; translate: -8px 0; } 3%, 88% { opacity: 1; translate: 0 0; } 96%, 100% { opacity: 0; } }
 
-  .room { position: absolute; left: 50%; top: 38%; width: min(56%, 180px); translate: -50% -50%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .room span { position: relative; aspect-ratio: 1; border-radius: 46% 46% 38% 38%; background: var(--c); animation: bob 2.8s infinite ease-in-out; animation-delay: calc(var(--i) * -0.23s); }
-  .room span::after { content: ''; position: absolute; left: 34%; right: 10%; top: 34%; height: 24%; border-radius: 6px; background: #0b1020; }
-  .room span:nth-child(n + 7)::after { left: 10%; right: 34%; }
-  @keyframes bob { 50% { translate: 0 -5px; } }
+  /* ---- Stickers landing, one after another, as they do above a player's head */
+  .t-stickers { background: rgba(26, 24, 44, 0.9); }
+  .burst { position: absolute; left: 50%; top: 40%; width: min(58%, 190px); aspect-ratio: 1; translate: -50% -50%; }
+  .burst span { position: absolute; inset: 0; opacity: 0; animation: slap 12.8s infinite; animation-delay: calc(var(--i) * 1.6s); }
+  .burst :global(img) { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.55)); }
+  @keyframes slap {
+    0% { opacity: 0; scale: 0.4; rotate: -12deg; }
+    2.5% { opacity: 1; scale: 1.12; rotate: 4deg; }
+    4.5% { scale: 1; rotate: -2deg; }
+    10% { opacity: 1; scale: 1; rotate: 1deg; }
+    12.5%, 100% { opacity: 0; scale: 0.9; }
+  }
 
-  /* Phones: the same moments, one at a time, swiped sideways. */
+  /* Phones: one column, top to bottom, nothing to swipe. */
   @media (max-width: 899px) {
-    .match { padding: 56px 0; }
-    .head { padding: 0 20px; }
-    .grid { grid-template-columns: none; grid-template-rows: none; grid-auto-flow: column; grid-auto-columns: 80vw; gap: 12px; padding: 0 20px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
-    .grid::-webkit-scrollbar { display: none; }
-    .grid li { height: 64svh; scroll-snap-align: center; border-radius: 18px; }
-    .t-chat, .t-trails { grid-column: auto; grid-row: auto; }
+    .match { padding: 56px 16px; }
+    .grid { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: 10px; }
+    .grid > li { border-radius: 14px; }
+    .t-chat { grid-column: span 2; grid-row: auto; aspect-ratio: 4 / 5; }
+    .t-room { grid-column: span 2; height: 360px; }
+    .t-trails, .t-stickers { aspect-ratio: 3 / 4; }
+    .t-room .cap { position: absolute; left: 0; right: 0; bottom: 0; top: auto; width: auto; text-align: left; padding: 0 16px 16px; }
+    .lobby { left: 14px; right: 14px; top: 14px; bottom: 96px; width: auto; }
+    .cap { padding: 40px 14px 14px; }
+    .cap span { font-size: 13px; }
   }
-  @media (prefers-reduced-motion: reduce) { .wheel span, .room span { animation: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .team li { animation: none; opacity: 1; }
+    .burst span { animation: none; }
+    .burst span:first-child { opacity: 1; }
+  }
 </style>

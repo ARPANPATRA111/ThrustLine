@@ -41,11 +41,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-body::before {
-  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background-image: linear-gradient(rgba(130, 150, 230, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(130, 150, 230, 0.04) 1px, transparent 1px);
-  background-size: 56px 56px;
-}
 
 img, video, svg { display: block; max-width: 100%; }
 a { color: inherit; }
