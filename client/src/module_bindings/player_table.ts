@@ -43,4 +43,5 @@ export default __t.row({
   power: __t.u8(),
   nade: __t.u8(),
   empUntilMicros: __t.i64().name("emp_until_micros"),
+  trail: __t.u8(),
 });

@@ -9,6 +9,8 @@ export interface MapEntry {
   src: string;
   srcSet: string;
   alt: string;
+  /** A short loop of real play on this map. */
+  video: string;
 }
 
 export default function MapShowcase({ maps }: { maps: MapEntry[] }) {
@@ -20,7 +22,7 @@ export default function MapShowcase({ maps }: { maps: MapEntry[] }) {
 
   useEffect(() => {
     if (!auto || reduce) return;
-    const id = setTimeout(() => setIndex((i) => (i + 1) % maps.length), 6000);
+    const id = setTimeout(() => setIndex((i) => (i + 1) % maps.length), 8000);
     return () => clearTimeout(id);
   }, [auto, index, reduce, maps.length]);
 
@@ -56,23 +58,25 @@ export default function MapShowcase({ maps }: { maps: MapEntry[] }) {
           >
             <span className="map-name">{m.name}</span>
             <span className="map-tagline">{m.tagline}</span>
-            {i === index && auto && !reduce && <motion.span className="map-timer" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 6, ease: 'linear' }} />}
+            {i === index && auto && !reduce && <motion.span className="map-timer" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 8, ease: 'linear' }} />}
           </button>
         ))}
       </div>
 
       <div className="map-view" id="map-panel" role="tabpanel" aria-labelledby={`map-tab-${index}`}>
         <AnimatePresence initial={false} mode="popLayout">
-          <motion.img
+          <motion.video
             key={map.name}
-            src={map.src}
-            srcSet={map.srcSet}
-            sizes="(max-width: 900px) 100vw, 760px"
-            alt={map.alt}
+            src={reduce ? undefined : map.video}
+            poster={map.src}
+            aria-label={map.alt}
             width={1600}
             height={900}
-            loading="lazy"
-            decoding="async"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="none"
             initial={reduce ? false : { opacity: 0, scale: 1.04 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={reduce ? undefined : { opacity: 0 }}

@@ -129,7 +129,7 @@ test('emotes follow alive players, freeze at the death spot, and the camera hold
   await expect.poll(async () => (await state(host)).me?.weapon, { timeout: 3000 }).toBe(2);
 });
 
-test('phone layout: the tray drops from the button and never covers the respawn picks', async ({ browser }) => {
+test('phone: hold and slide sends a sticker, and the wheel never covers the respawn picks', async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
   contexts.push(ctx);
   const page = await ctx.newPage();
@@ -143,30 +143,41 @@ test('phone layout: the tray drops from the button and never covers the respawn 
   await page.waitForSelector('#scr-game:not(.hidden)');
   await page.waitForFunction(() => (window as any).__tl.game.room?.state === 1 && (window as any).__tl.game.local?.alive);
 
-  // The tray hangs directly below the emote button, right-aligned with it.
-  const btn = (await page.locator('#btn-emote').boundingBox())!;
+  // A quick tap opens the wheel; a tap on a sticker sends it.
   await page.click('#btn-emote');
   await expect(page.locator('#emote-bar')).toBeVisible();
-  const bar = (await page.locator('#emote-bar').boundingBox())!;
-  expect(bar.y).toBeGreaterThan(btn.y + btn.height);
-  expect(Math.abs(bar.x + bar.width - (btn.x + btn.width))).toBeLessThanOrEqual(2);
-
-  // Two fingers at once: one holds the movement stick while the other taps Emote. The tap must
-  // still register, so a player can emote without letting go of the controls.
-  await page.click('#btn-emote'); // close the tray first
+  await page.locator('#emote-bar').click(); // the wheel opens over the button: its centre closes it
   await expect(page.locator('#emote-bar')).toBeHidden();
+
+  // One gesture with the movement stick held: press Emote, slide toward a sticker, let go.
+  // Sticker 0 sits straight up and the rest follow clockwise, so right is 2 and down-right is 3.
+  const myKey = await page.evaluate(() => (window as any).__tl.net.myKey as string);
+  const mine = () => page.evaluate((k) => (window as any).__tl.game.debugState().emotes.find((e: any) => e.key === k)?.index ?? -1, myKey);
   const cdp = await ctx.newCDPSession(page);
   const eb = (await page.locator('#btn-emote').boundingBox())!;
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [
-      { x: 110, y: 300, id: 1 },
-      { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2, id: 2 },
-    ],
-  });
-  await expect(page.locator('#emote-bar'), 'a second finger opens the tray while the stick is held').toBeVisible();
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.click('#btn-emote');
+  const ex = eb.x + eb.width / 2;
+  const ey = eb.y + eb.height / 2;
+  const stick = { x: 110, y: 300, id: 1 };
+  const slide = async (dx: number, dy: number) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stick, { x: ex, y: ey, id: 2 }] });
+    await expect(page.locator('#emote-bar'), 'the wheel opens under the finger').toBeVisible();
+    for (let k = 1; k <= 4; k++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [stick, { x: ex + (dx * k) / 4, y: ey + (dy * k) / 4, id: 2 }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [stick] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await slide(50, 50);
+  await expect.poll(mine).toBe(3);
+  await page.waitForTimeout(700); // emote cooldown
+  await slide(70, 0);
+  await expect.poll(mine).toBe(2);
+  // Straight down is sticker 4, which unlocks at level 2: nothing is sent, the player is told why.
+  await page.waitForTimeout(700);
+  await slide(0, 70);
+  await expect(page.locator('.toast', { hasText: 'Reach level 2' })).toBeVisible();
+  expect(await mine()).toBe(2);
+  await expect(page.locator('#emote-bar'), 'letting go closes the wheel').toBeHidden();
 
   // Close it, then die: death must not reopen the tray.
   await expect(page.locator('#emote-bar')).toBeHidden();

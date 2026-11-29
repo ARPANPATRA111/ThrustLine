@@ -2,7 +2,7 @@
 // ActorInput per frame. "Pressed" flags are edges: they are true for one simulation step.
 import type { ActorInput } from './actor';
 
-export type Action = 'left' | 'right' | 'jet' | 'down' | 'fire' | 'melee' | 'grenade' | 'swap' | 'reload' | 'emote';
+export type Action = 'left' | 'right' | 'jet' | 'down' | 'fire' | 'melee' | 'grenade' | 'swap' | 'reload' | 'emote' | 'chat';
 
 /** The actions a player can rebind, in the order the settings panel lists them. */
 export const ACTIONS: { id: Action; label: string }[] = [
@@ -16,10 +16,11 @@ export const ACTIONS: { id: Action; label: string }[] = [
   { id: 'swap', label: 'Swap weapon' },
   { id: 'reload', label: 'Reload' },
   { id: 'emote', label: 'Emote' },
+  { id: 'chat', label: 'Quick chat' },
 ];
 
 export const DEFAULT_KEYS: Record<Action, string> = {
-  left: 'KeyA', right: 'KeyD', jet: 'KeyW', down: 'KeyS', fire: 'KeyE', melee: 'KeyR', grenade: 'KeyG', swap: 'KeyF', reload: 'KeyT', emote: 'KeyQ',
+  left: 'KeyA', right: 'KeyD', jet: 'KeyW', down: 'KeyS', fire: 'KeyE', melee: 'KeyR', grenade: 'KeyG', swap: 'KeyF', reload: 'KeyT', emote: 'KeyQ', chat: 'KeyC',
 };
 
 /** Short text for a key code ("KeyW" -> "W"). */
@@ -59,6 +60,8 @@ export class Input {
   onDebug: () => void = () => {};
   /** Q: open/close the emote picker (also reachable by touch). */
   onEmote: () => void = () => {};
+  /** C: open/close the quick-chat wheel. */
+  onChat: () => void = () => {};
   /** Number keys send a sticker straight away, without opening the picker. */
   onQuickEmote: (slot: number) => void = () => {};
 
@@ -112,6 +115,7 @@ export class Input {
     if (k === 'Escape' && down) { if (this.enabled) this.onMenu(); return; }
     const b = this.binds;
     if (k === b.emote && down && !e.repeat) { if (this.enabled) this.onEmote(); return; }
+    if (k === b.chat && down && !e.repeat) { if (this.enabled) this.onChat(); return; }
     const digit = /^Digit([1-4])$/.exec(k);
     if (digit && down && !e.repeat) { if (this.enabled) this.onQuickEmote(Number(digit[1]) - 1); return; }
     if (!this.enabled) return;

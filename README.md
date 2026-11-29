@@ -1,6 +1,6 @@
 # THRUSTLINE
 
-A side-view jetpack shooter for 1–8 players, free-for-all or red vs blue, in the browser on phones
+A side-view jetpack shooter for 1–12 players, free-for-all or red vs blue, in the browser on phones
 and laptops and as an Android app. Riggers, jetpack contractors, fight over abandoned sky
 refineries above an acid sea.
 
@@ -37,7 +37,8 @@ You respawn 5 seconds after dying, with 1.5 s of spawn protection. Health does n
 | Drop through a platform | S | Pull the left stick down |
 | Aim and fire | Mouse, left click or E | Right stick, pushed past halfway |
 | Knife · grenade · swap · reload | Right click or R · G · F · T | Buttons around the right stick |
-| Emote · scoreboard · menu | Q · hold Tab · Esc | Emote button · tap the mini leaderboard · ≡ |
+| Sticker · quick chat | Q or 1–4 · C | Hold the sticker or chat button and slide |
+| Scoreboard · menu | Hold Tab · Esc | Tap the mini leaderboard · ≡ |
 
 Every key can be remapped in **Settings**, which also has a colour-blind palette and camera shake
 and particle sliders. Gamepads work too.
@@ -48,7 +49,7 @@ The host sets up the room in the lobby; everyone sees the settings and the serve
 
 - **Loadouts:** Arms (pistol, a primary of your choice, knife, grenades), Blades (knives only),
   Boom (grenades only) and Snipers.
-- **Objectives:** Deathmatch, King of the Hill or Capture the Flag; free-for-all or teams up to 4v4.
+- **Objectives:** Deathmatch, King of the Hill or Capture the Flag; free-for-all or teams up to 6v6.
 - **Maps:** RIG-7, HELIOS-9, KILN-3, SKYREACH and CRYO-12, or a different one every round.
 - **House rules:** round length, health, CPU skill, infinite fuel and ammo, pickups, airdrops,
   acid, Frenzy, sudden death, friendly fire and floating grenades.
@@ -69,6 +70,20 @@ you until you die. Quick Play rotates the maps and objectives.
   same server rules.
 - **Levels and seasons:** finished rounds pay XP, levels unlock sticker emotes, and a monthly
   season board lists the top 20.
+- **Daily challenges and trails:** three challenges a day pay extra XP, and levels unlock jetpack
+  trails.
+- **Friends and spectating:** add people from the lobby or scoreboard and invite them back later;
+  anyone can watch a room by entering its code and pressing the eye button. After a Quick Play
+  round, "Play again with this group" invites everyone into a new room.
+- **Killcam and training:** a short replay from your killer's side before the respawn screen, and
+  a two-minute training round with a checklist for new players.
+- **One player, several devices:** Profile → Devices makes a progress code; entering it on another
+  device plays with the same progress.
+- **Fair play:** the server checks every move and shot. Refusals add to a suspicion score that
+  fades over time; a player who keeps sending impossible input is suspended for 15 minutes, then
+  an hour, a day and a week. Players can report each other from the scoreboard. The owner reviews
+  `suspect`, `report` and `client_error` (crash reports from browsers) and adds or lifts rows in
+  `ban` with `spacetime sql`.
 
 Every number lives in [config.ts](server/src/shared/config.ts) and
 [weapons.ts](server/src/shared/weapons.ts). The full rules, the weapon table and the design are in

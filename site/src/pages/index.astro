@@ -3,6 +3,9 @@ import { Image } from 'astro:assets';
 import Base from '../layouts/Base.astro';
 import Hero from '../components/Hero.astro';
 import Highlights from '../components/Highlights.astro';
+import Showreel from '../components/Showreel.astro';
+import TrashTalk from '../components/TrashTalk.astro';
+import BuiltRight from '../components/BuiltRight.astro';
 import CtaPanel from '../components/CtaPanel.astro';
 import { DESCRIPTION, GAME_URL, REPO_URL, SITE_URL } from '../config';
 import skyreach from '../assets/shots/skyreach.webp';
@@ -13,7 +16,7 @@ import rig from '../assets/shots/rig-7.webp';
 const pillars = [
   { title: 'Fly', text: 'An analog jetpack: tap to hop, hold to climb, ease off to hover over the acid.' },
   { title: 'Fight', text: 'Ten weapons from pistol to airdrop railgun, with recoil that throws you across the map.' },
-  { title: 'Win', text: 'Deathmatch, King of the Hill or Capture the Flag, solo or in teams up to 4v4.' },
+  { title: 'Win', text: 'Deathmatch, King of the Hill or Capture the Flag, solo or in teams up to 6v6.' },
 ];
 
 const pages = [
@@ -24,11 +27,13 @@ const pages = [
 ];
 
 const updates = [
+  { tag: 'New', title: 'Quick chat and killcam', text: 'Call out "Help!" or "Defend!" with one swipe, and watch how you went down.' },
+  { tag: 'New', title: 'Daily challenges and trails', text: 'Three challenges a day pay extra XP, and levels unlock jetpack trails.' },
+  { tag: 'New', title: 'Friends, spectating and training', text: 'Invite friends back with one tap, watch any room by its code, and learn the controls in a training round.' },
+  { tag: 'New', title: '12-player rooms', text: 'Rooms hold twelve now, six a side in Red vs Blue, and CPU players join instantly.' },
+  { tag: 'New', title: 'A live match behind the menus', text: 'CPU pilots fight on the title screen and preview the mode you pick in the lobby.' },
+  { tag: 'New', title: 'Fair-play suspensions', text: 'The server suspends pilots who keep sending impossible moves or shots.' },
   { tag: 'Soon', title: 'Android app', text: 'A full-screen app under 1 MB, heading to Google Play.' },
-  { tag: 'New', title: 'Capture the Flag', text: 'Red against blue from fixed bases. First to three captures wins.' },
-  { tag: 'New', title: 'Three new maps', text: 'KILN-3, SKYREACH and CRYO-12 join RIG-7 and HELIOS-9.' },
-  { tag: 'New', title: 'Impact and EMP grenades', text: 'Burst on contact, or knock every jetpack in range offline.' },
-  { tag: 'New', title: 'Loadout screen', text: 'Pick a gun and a grenade before each round. They stay yours until you die.' },
 ];
 
 const jsonLd = [
@@ -44,7 +49,7 @@ const jsonLd = [
     applicationCategory: 'Game',
     operatingSystem: 'Web browser, Android 7.0 or newer',
     playMode: ['MultiPlayer', 'SinglePlayer'],
-    numberOfPlayers: { '@type': 'QuantitativeValue', minValue: 1, maxValue: 8 },
+    numberOfPlayers: { '@type': 'QuantitativeValue', minValue: 1, maxValue: 12 },
     inLanguage: 'en',
     isAccessibleForFree: true,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', availability: 'https://schema.org/InStock', url: GAME_URL },
@@ -69,7 +74,13 @@ const jsonLd = [
     </div>
   </section>
 
+  <Showreel />
+
   <Highlights />
+
+  <TrashTalk />
+
+  <BuiltRight />
 
   <section class="section" aria-labelledby="explore-title">
     <div class="wrap">

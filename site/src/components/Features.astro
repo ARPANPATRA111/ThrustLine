@@ -15,7 +15,7 @@ import shield from '../assets/game/pk3.png';
     </div>
 
     <div class="bento">
-      <article class="card spot jet" data-reveal>
+      <article class="card jet" data-reveal>
         <Image src={skyreach} alt="A pilot hovering between floating islands on SKYREACH" widths={[480, 800, 1200]} sizes="(max-width: 760px) 100vw, 50vw" class="art" />
         <div class="copy">
           <span class="badge">Analog jetpack</span>
@@ -24,25 +24,25 @@ import shield from '../assets/game/pk3.png';
         </div>
       </article>
 
-      <article class="card spot" data-reveal="2">
+      <article class="card" data-reveal="2">
         <Image src={shotgun} alt="" width={192} height={60} class="icon wide" />
         <h3>Blast-jumping</h3>
         <p>Shotgun recoil and grenade blasts throw you across the map. Chain them with the jetpack to move fast.</p>
       </article>
 
-      <article class="card spot" data-reveal="3">
+      <article class="card" data-reveal="3">
         <Image src={crown} alt="" width={108} height={72} class="icon" />
         <h3>Bounties</h3>
         <p>Three kills in a row and you glow gold with a crown, worth +50 to whoever takes you down.</p>
       </article>
 
-      <article class="card spot frenzy" data-reveal>
+      <article class="card frenzy" data-reveal>
         <span class="pill">Final minute</span>
         <h3>Frenzy, then the acid rises</h3>
         <p>The last 60 seconds hit 1.5× harder and refuel twice as fast. In the last 30, the acid climbs. Get high or burn.</p>
       </article>
 
-      <article class="card spot invite" data-reveal="2">
+      <article class="card invite" data-reveal="2">
         <h3>One link, whole squad</h3>
         <p>Create a room and share the link. Friends tap it and land straight in your lobby, no codes to type.</p>
         <div class="link-ui" aria-hidden="true">
@@ -54,25 +54,25 @@ import shield from '../assets/game/pk3.png';
         </div>
       </article>
 
-      <article class="card spot" data-reveal="3">
+      <article class="card" data-reveal="3">
         <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="9.5" cy="12" r="1.6" fill="currentColor" /><circle cx="14.5" cy="12" r="1.6" fill="currentColor" /><path d="M12 3v3M8 21h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
         <h3>CPU players</h3>
         <p>Three skill levels with human limits: reaction time, aim error, burst fire. They fill empty seats.</p>
       </article>
 
-      <article class="card spot" data-reveal>
+      <article class="card" data-reveal>
         <Image src={shield} alt="" width={96} height={96} class="icon pk" />
         <h3>Shields and airdrops</h3>
         <p>Shields soak damage before your health. A railgun parachutes in every minute; reach it first.</p>
       </article>
 
-      <article class="card spot" data-reveal="2">
+      <article class="card" data-reveal="2">
         <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 4.7 3.3 8.6 8 10 4.7-1.4 8-5.3 8-10v-6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
         <h3>Fair by design</h3>
         <p>The server referees every move and every hit. Impossible moves get snapped back and shots through cover never land.</p>
       </article>
 
-      <article class="card spot phone" data-reveal>
+      <article class="card phone" data-reveal>
         <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /></svg>
         <div>
           <h3>Smooth on budget phones</h3>
@@ -88,25 +88,10 @@ import shield from '../assets/game/pk3.png';
   </div>
 </section>
 
-<script>
-  document.querySelectorAll<HTMLElement>('.spot').forEach((card) => {
-    card.addEventListener('pointermove', (e) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      card.style.setProperty('--my', `${e.clientY - r.top}px`);
-    });
-  });
-</script>
-
 <style>
   .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; }
   .card { padding: 28px; transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1), border-color 0.25s; grid-column: span 2; }
   .card:hover { border-color: rgba(34, 211, 238, 0.4); }
-  .spot::before {
-    content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s;
-    background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), rgba(34, 211, 238, 0.14), transparent 60%);
-  }
-  .spot:hover::before { opacity: 1; }
   h3 { margin-top: 18px; font: 400 23px/1.15 var(--display); }
   .card p { margin-top: 10px; color: var(--soft); font-size: 16px; }
 
@@ -126,7 +111,7 @@ import shield from '../assets/game/pk3.png';
     letter-spacing: 0.16em; text-transform: uppercase; color: #041022; background: var(--cyan);
   }
 
-  .frenzy { grid-column: span 2; background: linear-gradient(160deg, rgba(255, 77, 109, 0.22), rgba(10, 15, 34, 0.85) 55%), linear-gradient(0deg, rgba(124, 255, 79, 0.18), transparent 40%); }
+  .frenzy { grid-column: span 2; background: rgba(58, 16, 34, 0.75); border-color: rgba(255, 77, 109, 0.35); }
   .frenzy .pill { background: var(--red); color: #fff; }
   .frenzy::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: var(--acid); box-shadow: 0 0 24px 6px rgba(124, 255, 79, 0.45); }
 
@@ -138,7 +123,7 @@ import shield from '../assets/game/pk3.png';
   }
   .url { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .url b { color: var(--gold); }
-  .copy-btn { flex: none; padding: 9px 14px; border-radius: 9px; background: var(--brand); color: #041022; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 13px; }
+  .copy-btn { flex: none; padding: 9px 14px; border-radius: 9px; background: var(--cyan); color: #041022; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 13px; }
   .avatars { display: flex; margin-top: 18px; }
   .avatars i {
     display: grid; place-items: center; width: 40px; height: 40px; margin-right: -8px; border-radius: 50%;
@@ -147,7 +132,7 @@ import shield from '../assets/game/pk3.png';
 
   .phone {
     grid-column: span 6; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 28px;
-    background: linear-gradient(100deg, rgba(34, 211, 238, 0.1), rgba(10, 15, 34, 0.8) 45%, rgba(244, 114, 182, 0.08));
+    background: rgba(14, 24, 50, 0.8);
   }
   .phone h3 { margin-top: 0; }
   .stats { list-style: none; display: flex; gap: 30px; }

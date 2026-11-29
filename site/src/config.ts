@@ -9,4 +9,4 @@ export const PLAY_URL = `https://play.google.com/store/apps/details?id=${PACKAGE
 export const PLAY_LIVE = false;
 
 export const DESCRIPTION =
-  'Fly, fight and capture the flag in fast jetpack battles for up to 8 players. Play free in your browser with no sign-up, or on Android.';
+  'Fly, fight and capture the flag in fast jetpack battles for up to 12 players. Play free in your browser with no sign-up, or on Android.';

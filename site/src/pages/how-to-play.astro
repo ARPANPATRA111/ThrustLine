@@ -9,8 +9,8 @@ const steps = [
   ['Quick Play or Create room', 'Join a live match at once, or make a room and share the invite link.'],
 ];
 const controls = [
-  { title: 'Keyboard and mouse', rows: [['Move', 'A / D'], ['Jetpack', 'W or Space'], ['Drop through', 'S'], ['Aim and fire', 'Mouse, left click or E'], ['Knife', 'Right click or R'], ['Grenade', 'G'], ['Swap / Reload', 'F / T'], ['Emote', 'Q, or 1 to 4'], ['Scoreboard', 'Hold Tab']] },
-  { title: 'Touch', rows: [['Move', 'Left stick'], ['Jetpack', 'Push the left stick up'], ['Hover', 'A gentle push up'], ['Drop through', 'Pull the left stick down'], ['Aim', 'Right stick'], ['Fire', 'Right stick past halfway'], ['Knife, grenade, reload', 'Buttons by the right stick'], ['Scoreboard', 'Tap the mini leaderboard']] },
+  { title: 'Keyboard and mouse', rows: [['Move', 'A / D'], ['Jetpack', 'W or Space'], ['Drop through', 'S'], ['Aim and fire', 'Mouse, left click or E'], ['Knife', 'Right click or R'], ['Grenade', 'G'], ['Swap / Reload', 'F / T'], ['Sticker', 'Q, or 1 to 4'], ['Quick chat', 'C'], ['Scoreboard', 'Hold Tab']] },
+  { title: 'Touch', rows: [['Move', 'Left stick'], ['Jetpack', 'Push the left stick up'], ['Hover', 'A gentle push up'], ['Drop through', 'Pull the left stick down'], ['Aim', 'Right stick'], ['Fire', 'Right stick past halfway'], ['Knife, grenade, reload', 'Buttons by the right stick'], ['Stickers and quick chat', 'Hold the button by the leaderboard and slide'], ['Scoreboard', 'Tap the mini leaderboard']] },
   { title: 'Gamepad', rows: [['Move', 'Left stick'], ['Aim', 'Right stick'], ['Fire', 'RT'], ['Jetpack', 'A or LB'], ['Grenade', 'RB'], ['Knife', 'LT'], ['Reload / Swap', 'X / Y'], ['Emotes', 'B']] },
 ];
 const scoring = [
@@ -78,7 +78,7 @@ const tips = [
   .tight { padding-top: 16px; }
   .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
   .steps article { padding: 24px; }
-  .n { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--brand); color: #041022; font: 400 18px/1 var(--display); }
+  .n { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--cyan); color: #041022; font: 400 18px/1 var(--display); }
   .steps h2 { margin-top: 16px; font: 400 22px/1.15 var(--display); }
   .steps p { margin-top: 8px; color: var(--soft); font-size: 15px; }
   .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
@@ -95,6 +95,6 @@ const tips = [
   .score dd.neg { color: var(--red); }
   .tips { list-style: none; display: grid; gap: 10px; margin-top: 28px; }
   .tips li { position: relative; padding: 14px 16px 14px 42px; border-radius: 12px; border: 1px solid var(--line); background: rgba(14, 20, 44, 0.6); color: var(--soft); font-size: 15px; }
-  .tips li::before { content: ''; position: absolute; left: 16px; top: 19px; width: 12px; height: 12px; border-radius: 3px; background: var(--brand); }
+  .tips li::before { content: ''; position: absolute; left: 16px; top: 19px; width: 12px; height: 12px; border-radius: 3px; background: var(--cyan); }
   @media (max-width: 980px) { .controls, .steps, .two { grid-template-columns: 1fr; } }
 </style>

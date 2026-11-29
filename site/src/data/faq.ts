@@ -13,8 +13,12 @@ export const FAQ: Faq[] = [
     a: 'No. Pick a callsign or take a random one and press Quick Play. Your level and season points are saved on your device.',
   },
   {
+    q: 'Can I keep my progress on a new phone?',
+    a: 'Yes. Open Profile, then Devices, and press Show my code on the device you have been playing on. Enter that code under Devices on the new phone or computer and it plays with the same level, stickers, trails and friends.',
+  },
+  {
     q: 'How do I play with friends?',
-    a: 'Press Create room, then Share in the lobby and send the link to your group. Anyone who opens it lands straight in your room. Rooms hold up to 8 players, as a free-for-all or as red and blue teams.',
+    a: 'Press Create room, then Share in the lobby and send the link to your group. Anyone who opens it lands straight in your room. Rooms hold up to 12 players, as a free-for-all or as red and blue teams. Add people as friends from the lobby or scoreboard and you can invite them again from your Profile.',
   },
   {
     q: 'Can I play on my own?',

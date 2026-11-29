@@ -13,4 +13,5 @@ import {
 export default __t.row({
   to: __t.identity(),
   roomCode: __t.string().name("room_code"),
+  reason: __t.string(),
 });

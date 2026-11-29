@@ -34,33 +34,48 @@ import {
 } from "spacetimedb";
 
 // Import all reducer arg schemas
+import AddFriendReducer from "./add_friend_reducer";
 import BackToLobbyReducer from "./back_to_lobby_reducer";
 import ChooseGrenadeReducer from "./choose_grenade_reducer";
 import ChoosePrimaryReducer from "./choose_primary_reducer";
 import CreateRoomReducer from "./create_room_reducer";
 import DevTeleportReducer from "./dev_teleport_reducer";
 import EmoteReducer from "./emote_reducer";
+import InvitePlayerReducer from "./invite_player_reducer";
 import JoinRoomReducer from "./join_room_reducer";
 import KickPlayerReducer from "./kick_player_reducer";
 import LeaveRoomReducer from "./leave_room_reducer";
 import MovePlayerTeamReducer from "./move_player_team_reducer";
 import PingReducer from "./ping_reducer";
+import QuickChatReducer from "./quick_chat_reducer";
 import QuickPlayReducer from "./quick_play_reducer";
 import RegisterTransferReducer from "./register_transfer_reducer";
+import RemoveFriendReducer from "./remove_friend_reducer";
+import ReportErrorReducer from "./report_error_reducer";
+import ReportPlayerReducer from "./report_player_reducer";
+import SetLinkCodeReducer from "./set_link_code_reducer";
+import SetTrailReducer from "./set_trail_reducer";
 import StartRoundReducer from "./start_round_reducer";
 import SwitchTeamReducer from "./switch_team_reducer";
 import SyncReducer from "./sync_reducer";
+import UnlinkDeviceReducer from "./unlink_device_reducer";
 import UpdateRoomSettingsReducer from "./update_room_settings_reducer";
+import UseLinkCodeReducer from "./use_link_code_reducer";
 
 // Import all procedure arg schemas
 
 // Import all table schema definitions
+import AccountLinkRow from "./account_link_table";
 import BoomEvRow from "./boom_ev_table";
+import ChallengeRow from "./challenge_table";
+import ChatEvRow from "./chat_ev_table";
 import EmoteEvRow from "./emote_ev_table";
 import FlagRow from "./flag_table";
+import FriendRow from "./friend_table";
 import GrenadeRow from "./grenade_table";
 import HillRow from "./hill_table";
 import HitEvRow from "./hit_ev_table";
+import InviteEvRow from "./invite_ev_table";
 import KickEvRow from "./kick_ev_table";
 import KillEvRow from "./kill_ev_table";
 import MeleeEvRow from "./melee_ev_table";
@@ -79,6 +94,20 @@ import ShotEvRow from "./shot_ev_table";
 
 /** The schema information for all tables in this module. This is defined the same was as the tables would have been defined in the server. */
 const tablesSchema = __schema({
+  accountLink: __table({
+    name: 'account_link',
+    indexes: [
+      { accessor: 'identity', name: 'account_link_identity_idx_btree', algorithm: 'btree', columns: [
+        'identity',
+      ] },
+      { accessor: 'owner', name: 'account_link_owner_idx_btree', algorithm: 'btree', columns: [
+        'owner',
+      ] },
+    ],
+    constraints: [
+      { name: 'account_link_identity_key', constraint: 'unique', columns: ['identity'] },
+    ],
+  }, AccountLinkRow),
   boomEv: __table({
     name: 'boom_ev',
     indexes: [
@@ -87,6 +116,25 @@ const tablesSchema = __schema({
     ],
     event: true,
   }, BoomEvRow),
+  challenge: __table({
+    name: 'challenge',
+    indexes: [
+      { accessor: 'owner', name: 'challenge_owner_idx_btree', algorithm: 'btree', columns: [
+        'owner',
+      ] },
+    ],
+    constraints: [
+      { name: 'challenge_owner_key', constraint: 'unique', columns: ['owner'] },
+    ],
+  }, ChallengeRow),
+  chatEv: __table({
+    name: 'chat_ev',
+    indexes: [
+    ],
+    constraints: [
+    ],
+    event: true,
+  }, ChatEvRow),
   emoteEv: __table({
     name: 'emote_ev',
     indexes: [
@@ -109,6 +157,20 @@ const tablesSchema = __schema({
       { name: 'flag_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, FlagRow),
+  friend: __table({
+    name: 'friend',
+    indexes: [
+      { accessor: 'id', name: 'friend_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+      { accessor: 'owner', name: 'friend_owner_idx_btree', algorithm: 'btree', columns: [
+        'owner',
+      ] },
+    ],
+    constraints: [
+      { name: 'friend_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, FriendRow),
   grenade: __table({
     name: 'grenade',
     indexes: [
@@ -145,6 +207,14 @@ const tablesSchema = __schema({
     ],
     event: true,
   }, HitEvRow),
+  inviteEv: __table({
+    name: 'invite_ev',
+    indexes: [
+    ],
+    constraints: [
+    ],
+    event: true,
+  }, InviteEvRow),
   kickEv: __table({
     name: 'kick_ev',
     indexes: [
@@ -284,23 +354,33 @@ const tablesSchema = __schema({
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
+  __reducerSchema("add_friend", AddFriendReducer),
   __reducerSchema("back_to_lobby", BackToLobbyReducer),
   __reducerSchema("choose_grenade", ChooseGrenadeReducer),
   __reducerSchema("choose_primary", ChoosePrimaryReducer),
   __reducerSchema("create_room", CreateRoomReducer),
   __reducerSchema("dev_teleport", DevTeleportReducer),
   __reducerSchema("emote", EmoteReducer),
+  __reducerSchema("invite_player", InvitePlayerReducer),
   __reducerSchema("join_room", JoinRoomReducer),
   __reducerSchema("kick_player", KickPlayerReducer),
   __reducerSchema("leave_room", LeaveRoomReducer),
   __reducerSchema("move_player_team", MovePlayerTeamReducer),
   __reducerSchema("ping", PingReducer),
+  __reducerSchema("quick_chat", QuickChatReducer),
   __reducerSchema("quick_play", QuickPlayReducer),
   __reducerSchema("register_transfer", RegisterTransferReducer),
+  __reducerSchema("remove_friend", RemoveFriendReducer),
+  __reducerSchema("report_error", ReportErrorReducer),
+  __reducerSchema("report_player", ReportPlayerReducer),
+  __reducerSchema("set_link_code", SetLinkCodeReducer),
+  __reducerSchema("set_trail", SetTrailReducer),
   __reducerSchema("start_round", StartRoundReducer),
   __reducerSchema("switch_team", SwitchTeamReducer),
   __reducerSchema("sync", SyncReducer),
+  __reducerSchema("unlink_device", UnlinkDeviceReducer),
   __reducerSchema("update_room_settings", UpdateRoomSettingsReducer),
+  __reducerSchema("use_link_code", UseLinkCodeReducer),
 );
 
 /** The schema information for all procedures in this module. This is defined the same way as the procedures would have been defined in the server. */

@@ -83,6 +83,8 @@ test('a finished round pays XP and season points, and locked stickers are refuse
   const send = (i: number) => a.evaluate((n) => (window as any).__tl.net.conn.reducers.emote({ emote: n }).then(() => 'ok', (e: Error) => e.message), i);
   expect(await send(0)).toBe('ok');
   expect(await send(7)).toContain('level 5');
+  // Trails are locked the same way.
+  expect(await a.evaluate(() => (window as any).__tl.net.conn.reducers.setTrail({ trail: 5 }).then(() => 'ok', (e: Error) => e.message))).toContain('level 7');
 
   await a.waitForSelector('#scr-board:not(.hidden)', { timeout: 135_000 });
   await a.locator('#btn-to-lobby').click();
@@ -94,6 +96,10 @@ test('a finished round pays XP and season points, and locked stickers are refuse
   await expect(a.locator('#profile-chip')).toBeVisible();
   await expect(a.locator('#pf-level')).toHaveText('LV 1');
   await a.click('#btn-season');
+  // The round counted toward today's challenges.
+  await expect(a.locator('#daily-list li')).toHaveCount(3);
+  await expect.poll(() => a.evaluate(() => { const tl = (window as any).__tl; return !!tl.net.conn.db.challenge.owner.find(tl.net.owner); })).toBe(true);
+  await a.click('#profile-tabs [data-tab="season"]');
   await expect(a.locator('#season-table')).toBeVisible();
   // The board persists between runs, so it may already hold earlier pilots.
   const rows = a.locator('#season-body tr');
@@ -109,5 +115,29 @@ test('a finished round pays XP and season points, and locked stickers are refuse
   await a.waitForSelector('#scr-home:not(.hidden)');
   await expect(a.locator('#profile-chip'), 'the level shows on a fresh page').toBeVisible();
   await a.click('#btn-season');
+  await a.click('#profile-tabs [data-tab="season"]');
   await expect(rows).toHaveCount(total);
+
+  // A progress code carries everything to another device.
+  await a.click('#profile-tabs [data-tab="devices"]');
+  await a.click('#btn-make-code');
+  await expect(a.locator('#link-code')).toHaveText(/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  const shown = (await a.textContent('#link-code'))!;
+  const owner = await myKey(a);
+  const xp = await a.evaluate(() => { const tl = (window as any).__tl; return tl.net.conn.db.profile.identity.find(tl.net.identity).xp as number; });
+  const { page: phone } = await openClient(browser, '', 'New Phone');
+  expect(await myKey(phone)).not.toBe(owner);
+  await phone.click('#btn-season');
+  await phone.click('#profile-tabs [data-tab="devices"]');
+  await phone.fill('#in-link', shown.toLowerCase());
+  await phone.click('#btn-use-code');
+  await expect.poll(() => phone.evaluate(() => (window as any).__tl.net.ownerKey as string)).toBe(owner);
+  await expect(phone.locator('#profile-chip')).toBeVisible();
+  expect(await phone.evaluate(() => { const tl = (window as any).__tl; return tl.net.conn.db.profile.identity.find(tl.net.owner).xp as number; })).toBe(xp);
+  await expect(phone.locator('#btn-unlink')).toBeVisible();
+  // A wrong code is refused.
+  await phone.fill('#in-link', 'AAAA-BBBB-CCCC');
+  await phone.waitForTimeout(3100);
+  await phone.click('#btn-use-code');
+  await expect(phone.locator('.toast', { hasText: 'No progress has that code' })).toBeVisible();
 });

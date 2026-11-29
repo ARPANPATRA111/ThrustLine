@@ -10,6 +10,12 @@ import {
   type Infer as __Infer,
 } from "spacetimedb";
 
+export const AccountLink = __t.object("AccountLink", {
+  identity: __t.identity(),
+  owner: __t.identity(),
+});
+export type AccountLink = __Infer<typeof AccountLink>;
+
 export const AirdropJob = __t.object("AirdropJob", {
   scheduledId: __t.u64(),
   scheduledAt: __t.scheduleAt(),
@@ -17,6 +23,20 @@ export const AirdropJob = __t.object("AirdropJob", {
   roundNo: __t.u32(),
 });
 export type AirdropJob = __Infer<typeof AirdropJob>;
+
+export const Ban = __t.object("Ban", {
+  identity: __t.identity(),
+  untilMicros: __t.i64(),
+  reason: __t.string(),
+});
+export type Ban = __Infer<typeof Ban>;
+
+export const BanJob = __t.object("BanJob", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  identity: __t.identity(),
+});
+export type BanJob = __Infer<typeof BanJob>;
 
 export const BoomEv = __t.object("BoomEv", {
   roomId: __t.u64(),
@@ -26,6 +46,42 @@ export const BoomEv = __t.object("BoomEv", {
   kind: __t.u8(),
 });
 export type BoomEv = __Infer<typeof BoomEv>;
+
+export const Challenge = __t.object("Challenge", {
+  owner: __t.identity(),
+  day: __t.u32(),
+  progress: __t.array(__t.u32()),
+  done: __t.array(__t.bool()),
+});
+export type Challenge = __Infer<typeof Challenge>;
+
+export const ChatEv = __t.object("ChatEv", {
+  roomId: __t.u64(),
+  identity: __t.identity(),
+  line: __t.u8(),
+  team: __t.u8(),
+});
+export type ChatEv = __Infer<typeof ChatEv>;
+
+export const ClientError = __t.object("ClientError", {
+  id: __t.u64(),
+  identity: __t.identity(),
+  atMicros: __t.i64(),
+  place: __t.string(),
+  message: __t.string(),
+  agent: __t.string(),
+});
+export type ClientError = __Infer<typeof ClientError>;
+
+export const Cooldown = __t.object("Cooldown", {
+  identity: __t.identity(),
+  reportMicros: __t.i64(),
+  inviteMicros: __t.i64(),
+  linkMicros: __t.i64(),
+  errorWindowMicros: __t.i64(),
+  errorCount: __t.u32(),
+});
+export type Cooldown = __Infer<typeof Cooldown>;
 
 export const DetonateJob = __t.object("DetonateJob", {
   scheduledId: __t.u64(),
@@ -79,6 +135,14 @@ export const FlagJob = __t.object("FlagJob", {
 });
 export type FlagJob = __Infer<typeof FlagJob>;
 
+export const Friend = __t.object("Friend", {
+  id: __t.u64(),
+  owner: __t.identity(),
+  friend: __t.identity(),
+  name: __t.string(),
+});
+export type Friend = __Infer<typeof Friend>;
+
 export const Grenade = __t.object("Grenade", {
   id: __t.u64(),
   roomId: __t.u64(),
@@ -131,9 +195,17 @@ export const HitEv = __t.object("HitEv", {
 });
 export type HitEv = __Infer<typeof HitEv>;
 
+export const InviteEv = __t.object("InviteEv", {
+  to: __t.identity(),
+  from: __t.string(),
+  roomCode: __t.string(),
+});
+export type InviteEv = __Infer<typeof InviteEv>;
+
 export const KickEv = __t.object("KickEv", {
   to: __t.identity(),
   roomCode: __t.string(),
+  reason: __t.string(),
 });
 export type KickEv = __Infer<typeof KickEv>;
 
@@ -167,6 +239,12 @@ export const LegacyProfile = __t.object("LegacyProfile", {
   seasonScore: __t.u32(),
 });
 export type LegacyProfile = __Infer<typeof LegacyProfile>;
+
+export const LinkCode = __t.object("LinkCode", {
+  owner: __t.identity(),
+  code: __t.string(),
+});
+export type LinkCode = __Infer<typeof LinkCode>;
 
 export const LoadoutJob = __t.object("LoadoutJob", {
   scheduledId: __t.u64(),
@@ -268,6 +346,7 @@ export const Player = __t.object("Player", {
   power: __t.u8(),
   nade: __t.u8(),
   empUntilMicros: __t.i64(),
+  trail: __t.u8(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -334,6 +413,18 @@ export const Pstate = __t.object("Pstate", {
   sentMs: __t.f64(),
 });
 export type Pstate = __Infer<typeof Pstate>;
+
+export const Report = __t.object("Report", {
+  id: __t.u64(),
+  reporter: __t.identity(),
+  target: __t.identity(),
+  name: __t.string(),
+  reason: __t.u8(),
+  roomId: __t.u64(),
+  roomCode: __t.string(),
+  atMicros: __t.i64(),
+});
+export type Report = __Infer<typeof Report>;
 
 export const RespawnJob = __t.object("RespawnJob", {
   scheduledId: __t.u64(),
@@ -421,6 +512,18 @@ export const ShotIn = __t.object("ShotIn", {
   },
 });
 export type ShotIn = __Infer<typeof ShotIn>;
+
+export const Suspect = __t.object("Suspect", {
+  identity: __t.identity(),
+  name: __t.string(),
+  score: __t.f32(),
+  lastMicros: __t.i64(),
+  strikes: __t.u32(),
+  bans: __t.u32(),
+  lastReason: __t.string(),
+  reports: __t.u32(),
+});
+export type Suspect = __Infer<typeof Suspect>;
 
 export const Throttle = __t.object("Throttle", {
   identity: __t.identity(),

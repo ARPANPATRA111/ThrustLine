@@ -42,7 +42,7 @@ const path = Astro.url.pathname;
   .top {
     position: fixed; inset: 0 0 auto; z-index: 50;
     padding-top: env(safe-area-inset-top, 0px);
-    background: linear-gradient(180deg, rgba(5, 8, 15, 0.82), rgba(5, 8, 15, 0.55));
+    background: rgba(5, 8, 15, 0.78);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
     border-bottom: 1px solid rgba(130, 150, 230, 0.12);
@@ -50,7 +50,7 @@ const path = Astro.url.pathname;
   .bar { display: flex; align-items: center; gap: 24px; height: 68px; }
   .brand { display: inline-flex; align-items: center; gap: 12px; text-decoration: none; }
   .word { font: 400 21px/1 var(--display); letter-spacing: 0.04em; }
-  .word span { background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .word span { color: var(--cyan); }
   .links { display: flex; gap: 6px; margin-left: auto; }
   .links a {
     padding: 9px 12px; border-radius: 10px; text-decoration: none;
