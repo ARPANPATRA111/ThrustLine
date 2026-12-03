@@ -1,0 +1,68 @@
+---
+/** The four loadouts at a glance: a short clip of each, the name, and what you carry. */
+const modes = [
+  { clip: 'short-sky', name: 'Arms', gear: 'Every gun, plus grenades' },
+  { clip: 'short-snipers', name: 'Snipers', gear: 'One clean shot' },
+  { clip: 'short-boom', name: 'Boom', gear: 'Grenades only' },
+  { clip: 'short-blades', name: 'Blades', gear: 'Knives only' },
+];
+---
+
+<section id="modes" class="modes" aria-labelledby="modes-title">
+  <div class="head">
+    <h2 id="modes-title" class="sec-title">Four ways to fight</h2>
+    <p class="sec-line">The host picks what everyone carries.</p>
+  </div>
+  <ul class="tiles">
+    {modes.map((m) => (
+      <li>
+        <video muted loop playsinline preload="none" poster={`/media/${m.clip}.webp`} aria-label={`${m.name} mode gameplay`}>
+          <source src={`/media/${m.clip}.mp4`} type="video/mp4" />
+        </video>
+        <div class="cap">
+          <strong>{m.name}</strong>
+          <span>{m.gear}</span>
+        </div>
+      </li>
+    ))}
+  </ul>
+</section>
+
+<script>
+  const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches || !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (!quiet) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const v = e.target as HTMLVideoElement;
+        if (e.isIntersecting) void v.play().catch(() => {});
+        else v.pause();
+      }
+    }, { threshold: 0.35 });
+    document.querySelectorAll<HTMLVideoElement>('.modes video').forEach((v) => io.observe(v));
+  }
+</script>
+
+<style>
+  .modes { padding: clamp(64px, 8vw, 110px) clamp(20px, 4vw, 72px); border-top: 1px solid rgba(130, 150, 230, 0.16); }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: clamp(24px, 3vw, 40px); }
+  .head .sec-line { margin: 0; text-align: right; }
+  .tiles { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .tiles li { position: relative; aspect-ratio: 3 / 4; overflow: hidden; border-radius: 10px; background: #000; box-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.9); }
+  video { width: 100%; height: 100%; object-fit: cover; transition: scale 0.8s cubic-bezier(0.16, 1, 0.3, 1); }
+  .tiles li:hover video { scale: 1.05; }
+  .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 60px 20px 18px; background: linear-gradient(0deg, rgba(4, 6, 12, 0.9), rgba(4, 6, 12, 0)); }
+  strong { display: block; font: 400 clamp(24px, 2.2vw, 34px)/1 var(--display); color: #fff; }
+  .cap span { display: block; margin-top: 6px; color: #d5dcfa; font-size: 15px; }
+
+  @media (max-width: 899px) {
+    .modes { padding: 56px 16px; }
+    .head { display: block; }
+    .head .sec-line { margin-top: 10px; text-align: left; }
+    .tiles { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .tiles li { aspect-ratio: 9 / 14; border-radius: 14px; }
+    .cap { padding: 44px 12px 12px; }
+    strong { font-size: 22px; }
+    .cap span { font-size: 13px; }
+  }
+  @media (prefers-reduced-motion: reduce) { video { transition: none; } }
+</style>

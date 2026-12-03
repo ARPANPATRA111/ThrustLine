@@ -41,11 +41,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-body::before {
-  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background-image: linear-gradient(rgba(130, 150, 230, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(130, 150, 230, 0.04) 1px, transparent 1px);
-  background-size: 56px 56px;
-}
 
 img, video, svg { display: block; max-width: 100%; }
 a { color: inherit; }
@@ -75,20 +70,14 @@ ul, ol { margin: 0; padding: 0; }
 .section-head { max-width: 720px; margin-bottom: clamp(32px, 5vw, 52px); }
 .page-head { padding: clamp(118px, 16vw, 168px) 0 clamp(8px, 2vw, 24px); }
 .page-head h1 { font: 400 clamp(40px, 7vw, 80px)/1 var(--display); letter-spacing: 0.01em; text-wrap: balance; }
-.page-head h1 em { font-style: normal; color: var(--cyan); }
+.page-head h1 em { font-style: normal; color: inherit; }
 .page-head .lead { max-width: 640px; }
 .panel { border-radius: var(--radius); border: 1px solid var(--line); background: rgba(14, 20, 44, 0.6); }
 @media (max-width: 620px) { .btn.lg { --h: 54px; width: 100%; } }
 .section-head.center { margin-inline: auto; text-align: center; }
-.kicker {
-  display: inline-flex; align-items: center; gap: 10px; margin-bottom: 16px;
-  font: 700 13px/1 var(--ui); letter-spacing: 0.22em; text-transform: uppercase; color: var(--cyan);
-}
-.kicker::before { content: ''; width: 28px; height: 2px; border-radius: 2px; background: var(--cyan); }
-.section-head.center .kicker::after { content: ''; width: 28px; height: 2px; border-radius: 2px; background: var(--cyan); }
 .h2 { font: 400 clamp(34px, 5.2vw, 60px)/1.04 var(--display); letter-spacing: 0.01em; text-wrap: balance; }
 .nowrap { white-space: nowrap; }
-.h2 em { font-style: normal; color: var(--cyan); }
+.h2 em { font-style: normal; color: inherit; }
 .lead { margin-top: 18px; font-size: clamp(17px, 1.6vw, 19px); color: var(--soft); }
 
 /* ---------- Buttons ---------- */
@@ -139,3 +128,24 @@ ul, ol { margin: 0; padding: 0; }
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   .js [data-reveal] { opacity: 1; transform: none; }
 }
+
+/* ---------- Game chrome shared by sections ---------- */
+/* HUD corner brackets over a video, as the game frames its own screens. */
+.hud-corners {
+  --hc: rgba(238, 242, 255, 0.85); --hl: 26px;
+  position: absolute; inset: 14px; pointer-events: none; z-index: 2;
+  background:
+    linear-gradient(var(--hc), var(--hc)) left top / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) left top / 2px var(--hl) no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right top / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right top / 2px var(--hl) no-repeat,
+    linear-gradient(var(--hc), var(--hc)) left bottom / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) left bottom / 2px var(--hl) no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right bottom / var(--hl) 2px no-repeat,
+    linear-gradient(var(--hc), var(--hc)) right bottom / 2px var(--hl) no-repeat;
+}
+.sec-title { font: 400 clamp(32px, 4.2vw, 56px)/1.02 var(--display); color: #fff; letter-spacing: 0.01em; text-wrap: balance; }
+.sec-line { margin-top: 14px; max-width: 46ch; font-size: clamp(16px, 1.4vw, 19px); color: var(--soft); }
+/* Only one of these renders at a time: wide screens and phones get their own layouts. */
+@media (max-width: 899px) { .wide-only { display: none !important; } }
+@media (min-width: 900px) { .narrow-only { display: none !important; } }
