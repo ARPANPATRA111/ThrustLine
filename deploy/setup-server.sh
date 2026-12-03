@@ -35,7 +35,7 @@ fi
 if ! id "$SVC" >/dev/null 2>&1; then
   sudo useradd --system --create-home --home-dir "$SVC_HOME" --shell /usr/sbin/nologin "$SVC"
 fi
-if [ ! -x "$SVC_HOME/.local/bin/spacetime" ]; then
+if ! sudo test -x "$SVC_HOME/.local/bin/spacetime"; then
   echo "==> Installing SpacetimeDB"
   sudo -u "$SVC" -H bash -c 'curl -sSf https://install.spacetimedb.com | sh -s -- --yes'
 fi
@@ -161,6 +161,112 @@ tar -czf "\$dir/\$(date +%F).tgz" -C $SVC_HOME .local/share/spacetime/data
 ls -1t "\$dir"/*.tgz | tail -n +8 | xargs -r rm --
 EOF
 sudo chmod 755 /etc/cron.daily/thrustline-backup
+
+# 8. Keep-alive. Oracle stops an Always Free VM that looks idle for 7 days (CPU, network and, on
+#    Ampere, memory all under 20%), and a game nobody is playing at 4 AM looks idle. This keeps CPU
+#    at about 22%, just over that line and under what the Micro shape allows before its hypervisor
+#    starts taking time back. It only uses time the game does not want (SCHED_IDLE). On Ampere it
+#    also holds a quarter of the memory.
+echo "==> Keep-alive"
+sudo mkdir -p /usr/local/lib/thrustline
+sudo tee /usr/local/lib/thrustline/keepalive.py >/dev/null <<'EOF'
+#!/usr/bin/env python3
+"""Keeps the VM above Oracle's idle line: each core busy for a fixed share of every 100 ms."""
+import multiprocessing
+import os
+import time
+
+CPU = float(os.environ.get('KEEPALIVE_CPU', '0.22'))
+MEM = float(os.environ.get('KEEPALIVE_MEM', '0'))
+PERIOD = 0.1
+
+
+def spin():
+    while True:
+        until = time.monotonic() + PERIOD * CPU
+        while time.monotonic() < until:
+            pass
+        time.sleep(PERIOD * (1 - CPU))
+
+
+if __name__ == '__main__':
+    ballast = None
+    if MEM > 0:
+        ballast = bytearray(int(MEM * os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')))
+        for i in range(0, len(ballast), 4096):
+            ballast[i] = 1
+    workers = [multiprocessing.Process(target=spin, daemon=True) for _ in range(os.cpu_count() or 1)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+EOF
+if [ "$(uname -m)" = aarch64 ]; then KEEP_MEM=0.25; KEEP_MAX=40%; else KEEP_MEM=0; KEEP_MAX=64M; fi
+sudo tee /etc/systemd/system/thrustline-keepalive.service >/dev/null <<EOF
+[Unit]
+Description=Keeps the THRUSTLINE VM from being reclaimed as idle
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/thrustline/keepalive.py
+Environment=KEEPALIVE_CPU=0.22 KEEPALIVE_MEM=$KEEP_MEM
+DynamicUser=yes
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+MemoryMax=$KEEP_MAX
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# 9. Watchdog: every minute, restart whichever part stops answering.
+sudo tee /usr/local/lib/thrustline/watchdog.sh >/dev/null <<EOF
+#!/bin/sh
+answers() {
+  for i in 1 2 3; do
+    curl -sf --max-time 5 -o /dev/null "\$1" && return 0
+    sleep 5
+  done
+  return 1
+}
+if ! answers http://127.0.0.1:3000/v1/ping; then
+  logger -t thrustline-watchdog "SpacetimeDB is not answering, restarting it"
+  systemctl restart spacetimedb
+elif ! answers https://$HOST/v1/ping; then
+  logger -t thrustline-watchdog "https://$HOST is not answering, restarting Caddy"
+  systemctl restart caddy
+fi
+EOF
+sudo chmod 755 /usr/local/lib/thrustline/watchdog.sh
+sudo tee /etc/systemd/system/thrustline-watchdog.service >/dev/null <<EOF
+[Unit]
+Description=Restarts the THRUSTLINE game server if it stops answering
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/thrustline/watchdog.sh
+EOF
+sudo tee /etc/systemd/system/thrustline-watchdog.timer >/dev/null <<EOF
+[Unit]
+Description=Checks the THRUSTLINE game server every minute
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now thrustline-watchdog.timer >/dev/null
+sudo systemctl enable thrustline-keepalive >/dev/null
+sudo systemctl restart thrustline-keepalive
 
 sudo systemctl restart caddy
 sleep 8

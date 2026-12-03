@@ -133,7 +133,8 @@ run `npm run deploy`. Anything earned on the new server stays there.
 
 - **Everyone connects to this one server**, so players far from it see a higher ping.
 - **Backups:** `profile` and `season_board` hold every player's level and season points and cannot be
-  rebuilt. Run the export from step 3 on a schedule against the new server, and keep the file private.
+  rebuilt. The VM keeps a nightly copy in `/var/backups/thrustline`, but that dies with the VM, so
+  also back them up off the machine before each deploy.
 - **Updates:** `ssh thrustline-game "sudo -u spacetime -H /var/lib/spacetime/.local/bin/spacetime version upgrade && sudo systemctl restart spacetimedb"`.
 - **Schema changes:** the same rule as Maincloud. Never pass `--delete-data`.
 
@@ -155,6 +156,19 @@ Go and only resources marked **Always Free-eligible** are created, in the home r
    upload your SSH public key, and leave storage at its defaults.
 5. Run `setup-server.sh` as in step 1.
 
-Oracle may stop an Always Free VM it considers idle (over 7 days: CPU, network and, on Ampere,
-memory all below 20%). It emails first, the disk is kept, and the VM can be started again from the
-console. The public IP stays with the VM unless it is terminated.
+Oracle may stop an Always Free VM it considers idle (over 7 days: 95th percentile CPU, network and,
+on Ampere, memory all below 20%). It emails first, the disk is kept, and the VM can be started again
+from the console. The public IP stays with the VM unless it is terminated. Three things keep the game
+up when nobody is playing:
+
+- **Keep-alive** (`thrustline-keepalive` service): holds CPU at about 22% at the lowest priority, so
+  the game always comes first. On Ampere it also holds a quarter of the memory. Above about 25% the
+  Micro shape's hypervisor starts taking time back, which players would feel as lag.
+- **Watchdog** (`thrustline-watchdog.timer`): every minute, restarts SpacetimeDB or Caddy if either
+  stops answering. `journalctl -t thrustline-watchdog` shows when it did.
+- **Uptime check** (`.github/workflows/uptime.yml`): GitHub pings the server and the game page every
+  15 minutes, and a failed run emails you. If the server is down and the VM shows **Stopped** in the
+  console, press **Start**. GitHub pauses scheduled workflows after 60 days without a commit; re-enable
+  it from the Actions tab if that happens.
+
+Check the CPU graph under **Instance → Monitoring** after a week: it should sit above 20%.
