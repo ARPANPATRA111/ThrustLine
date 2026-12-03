@@ -8,10 +8,12 @@
 //   node scripts/move-data.mjs export <server> <database> [file]
 //   node scripts/move-data.mjs import <server> <database> [file]
 //
-// <server> is `maincloud`, `local` or a URL. You must be logged in as the database's owner, because
+// <server> is `maincloud`, `local`, a URL, or `tunnel` for your own server through SSH (see
+// scripts/tunnel.mjs). You must be logged in as the database's owner, because
 // the keys are in a private table. The file holds those keys, so never commit or share it.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { openTunnel } from './tunnel.mjs';
 
 const FIELDS = ['name', 'xp', 'kills', 'deaths', 'wins', 'rounds', 'best_kills', 'season', 'season_score'];
 const BATCH = 100;
@@ -65,5 +67,10 @@ if (!server || !db || !['export', 'import'].includes(command)) {
   console.error('Usage: node scripts/move-data.mjs <export|import> <server> <database> [file]');
   process.exit(1);
 }
-if (command === 'export') exportData(server, db, file);
-else importData(server, db, file);
+const tunnel = server === 'tunnel' ? await openTunnel() : null;
+try {
+  if (command === 'export') exportData(tunnel?.url ?? server, db, file);
+  else importData(tunnel?.url ?? server, db, file);
+} finally {
+  tunnel?.close();
+}
