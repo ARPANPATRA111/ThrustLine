@@ -1,8 +1,9 @@
-# Moving the game to your own server
+# Running the game on your own server
 
-Production runs on SpacetimeDB Maincloud in Virginia, about 250 ms round trip from India. Your own
-SpacetimeDB server in India runs the same module and only the location changes. Any Linux VM works,
-from any provider.
+Since 2026-12-03 production runs on an Oracle Cloud Always Free VM in Hyderabad
+(`https://129-225-104-157.sslip.io`, database `thrustline`), about 40 ms from India. It used to run
+on SpacetimeDB Maincloud in Virginia, about 250 ms away. Any Linux VM works, from any provider: this
+page is both the record of that move and the way to repeat it.
 
 Measured from the developer's laptop (one round trip, TCP connect):
 
@@ -50,8 +51,28 @@ ssh <user>@<public-ip> "bash setup-server.sh"                   # free <ip-with-
 ssh <user>@<public-ip> "bash setup-server.sh game.example.com"  # or your own domain
 ```
 
-The script installs SpacetimeDB as a system service and Caddy for an automatic HTTPS certificate,
-opens ports 80 and 443 on the VM, and prints the server's address. Below it is `https://<host>`.
+The script prints the server's address; below it is `https://<host>`. It sets up:
+
+- SpacetimeDB as a service under its own `spacetime` user, listening on 127.0.0.1 only.
+- Caddy for HTTPS, passing on only what a player's browser uses (`/v1/ping`,
+  `/v1/identity/websocket-token`, `/v1/database/thrustline/subscribe`). Everything else answers 404,
+  so nobody can publish, run SQL or read logs over the internet.
+- A firewall with ports 22 (rate limited), 80 and 443 open, SSH by key only, automatic security
+  updates (rebooting at 22:00 UTC when needed), 2 GB of swap, and a nightly copy of the database in
+  `/var/backups/thrustline` (the last 7).
+
+Admin work goes through SSH. Add the VM to `~/.ssh/config` on your machine:
+
+```
+Host thrustline-game
+  HostName <public-ip>
+  User ubuntu
+  IdentityFile ~/.ssh/<your-key>
+```
+
+`node scripts/tunnel.mjs` then keeps a tunnel open at `http://127.0.0.1:3100`, for commands such as
+`spacetime sql thrustline --server http://127.0.0.1:3100 "SELECT * FROM ban"`. The deploy and move
+scripts open their own tunnel.
 
 ## 2. Publish the module there
 
@@ -59,7 +80,8 @@ Players are not affected yet: this only prepares the new server.
 
 ```bash
 npm run typecheck && npm test
-spacetime publish thrustline --server https://<host> --module-path server --yes
+node scripts/tunnel.mjs          # in a second terminal
+spacetime publish thrustline --server http://127.0.0.1:3100 --module-path server --yes
 curl https://<host>/v1/ping
 ```
 
@@ -77,14 +99,15 @@ transfer key: never commit it (it is git-ignored) and delete it when you are don
 
 ```bash
 node scripts/move-data.mjs export maincloud thrustline-zhtm
-node scripts/move-data.mjs import https://<host> thrustline
+node scripts/move-data.mjs import tunnel thrustline
 ```
 
-Edit `client/.env.production`:
+Edit `client/.env.production` (`STDB_SSH` is the `~/.ssh/config` name; it is not sent to players):
 
 ```env
 VITE_STDB_URI=https://<host>
 VITE_STDB_DB=thrustline
+STDB_SSH=thrustline-game
 ```
 
 Then `npm run deploy`. It publishes to the new server and redeploys the client. Players move over the
@@ -98,28 +121,54 @@ more after a day or so to pick up players who were still on an old tab.
 - Open the live site in a browser that has played before. Your level should be there.
 - Run the live checks against production:
   `BASE_URL=https://thrustline-drab.vercel.app PLAYERS=2 npx playwright test tests/e2e/smoke.spec.ts tests/e2e/latency.spec.ts`
-- Watch the first full room: `ssh <user>@<public-ip> "journalctl -u spacetimedb -f"`, with `top` beside it.
+- Watch the first full room: `ssh thrustline-game "journalctl -u spacetimedb -f"`, with `top` beside it.
 
 ## Going back
 
-Keep the Maincloud database for at least two weeks. To roll back, restore the two lines in
-`client/.env.production` and run `npm run deploy`. Anything earned on the new server stays there.
+Keep the Maincloud database for at least two weeks. To roll back, set `client/.env.production`
+back to `VITE_STDB_URI=https://maincloud.spacetimedb.com` and `VITE_STDB_DB=thrustline-zhtm` and
+run `npm run deploy`. Anything earned on the new server stays there.
 
 ## Running the server
 
 - **Everyone connects to this one server**, so players far from it see a higher ping.
 - **Backups:** `profile` and `season_board` hold every player's level and season points and cannot be
-  rebuilt. Run the export from step 3 on a schedule against the new server, and keep the file private.
-- **Updates:** `ssh <user>@<public-ip> "spacetime version upgrade && sudo systemctl restart spacetimedb"`.
+  rebuilt. The VM keeps a nightly copy in `/var/backups/thrustline`, but that dies with the VM, so
+  also back them up off the machine before each deploy.
+- **Updates:** `ssh thrustline-game "sudo -u spacetime -H /var/lib/spacetime/.local/bin/spacetime version upgrade && sudo systemctl restart spacetimedb"`.
 - **Schema changes:** the same rule as Maincloud. Never pass `--delete-data`.
 
 ## Oracle Cloud Always Free
 
-If you have a card for the signup, Oracle's Always Free tier covers this at no cost:
+What production uses. Nothing here is billed as long as the account is never upgraded to Pay As You
+Go and only resources marked **Always Free-eligible** are created, in the home region.
 
 1. Sign up at <https://www.oracle.com/cloud/free/> with **India South (Hyderabad)** or **India West
-   (Mumbai)** as the home region.
-2. **Compute → Instances → Create instance**. Use Canonical Ubuntu with the **Ampere A1 Flex** shape
-   (1 OCPU, 6 GB), or **VM.Standard.E2.1.Micro** if Ampere capacity is unavailable. Keep "Assign a
-   public IPv4 address" on and upload your SSH key.
-3. **Subnet → Security List → Add Ingress Rules**: source `0.0.0.0/0`, TCP, ports **80** and **443**.
+   (Mumbai)** as the home region. Add a budget (Billing → Budgets, amount 1, alert at 100%) as a
+   tripwire.
+2. **Networking → Virtual cloud networks → Start VCN Wizard → Create VCN with Internet
+   Connectivity.** Creating the network inside the instance form leaves the public IP switch locked.
+3. In that VCN's **Default Security List**, add ingress rules from `0.0.0.0/0`, TCP, destination
+   ports **80** and **443**.
+4. **Compute → Instances → Create instance**: Canonical Ubuntu 24.04, shape **VM.Standard.A1.Flex**
+   (up to 2 OCPUs and 12 GB free) or **VM.Standard.E2.1.Micro** (1 GB; Ampere is often out of
+   capacity in India). Pick the existing VCN and its public subnet, turn on the public IPv4 address,
+   upload your SSH public key, and leave storage at its defaults.
+5. Run `setup-server.sh` as in step 1.
+
+Oracle may stop an Always Free VM it considers idle (over 7 days: 95th percentile CPU, network and,
+on Ampere, memory all below 20%). It emails first, the disk is kept, and the VM can be started again
+from the console. The public IP stays with the VM unless it is terminated. Three things keep the game
+up when nobody is playing:
+
+- **Keep-alive** (`thrustline-keepalive` service): holds CPU at about 22% at the lowest priority, so
+  the game always comes first. On Ampere it also holds a quarter of the memory. Above about 25% the
+  Micro shape's hypervisor starts taking time back, which players would feel as lag.
+- **Watchdog** (`thrustline-watchdog.timer`): every minute, restarts SpacetimeDB or Caddy if either
+  stops answering. `journalctl -t thrustline-watchdog` shows when it did.
+- **Uptime check** (`.github/workflows/uptime.yml`): GitHub pings the server and the game page every
+  15 minutes, and a failed run emails you. If the server is down and the VM shows **Stopped** in the
+  console, press **Start**. GitHub pauses scheduled workflows after 60 days without a commit; re-enable
+  it from the Actions tab if that happens.
+
+Check the CPU graph under **Instance → Monitoring** after a week: it should sit above 20%.

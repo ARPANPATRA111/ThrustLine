@@ -1,0 +1,27 @@
+# Checks from outside that the game is up. A failed run emails the repo owner: if the game server
+# is down, Oracle may have stopped the VM (start it again from the console), see deploy/README.md.
+name: Uptime
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: client/.env.production
+          sparse-checkout-cone-mode: false
+      - name: Game server answers
+        run: |
+          uri=$(sed -n 's/^VITE_STDB_URI=//p' client/.env.production)
+          curl -sf --retry 3 --retry-delay 20 --retry-all-errors --max-time 10 -o /dev/null "$uri/v1/ping"
+      - name: Game page answers
+        run: curl -sf --retry 3 --retry-delay 20 --retry-all-errors --max-time 10 -o /dev/null https://thrustline-drab.vercel.app/
