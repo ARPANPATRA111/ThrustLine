@@ -3,15 +3,11 @@
 import type { Identity } from 'spacetimedb';
 import { DbConnection, tables, type EventContext, type SubscriptionHandle } from '../module_bindings';
 import type {
-  BoomEv, Challenge, ChatEv, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, RatingBoard, Room, RoomListing, SeasonBoard, ShotEv,
+  BoomEv, Challenge, ChatEv, Trophy, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, RatingBoard, Room, RoomListing, SeasonBoard, ShotEv,
 } from '../module_bindings/types';
 import { guard } from '../ui/guard';
+import { HOME, type Region } from './regions';
 
-export const STDB_URI: string = import.meta.env.VITE_STDB_URI ?? 'ws://localhost:3000';
-export const STDB_DB: string = import.meta.env.VITE_STDB_DB ?? 'thrustline-dev';
-const TOKEN_KEY = `tl:token:${STDB_URI}/${STDB_DB}`;
-/** Held for the life of the page by the one tab that owns the saved identity. */
-const OWNER_LOCK = `tl:owner:${STDB_URI}/${STDB_DB}`;
 const ROOM_KEY = 'tl:room';
 /** Outlives any one server: this is how progress finds its owner after the game moves. */
 const TRANSFER_KEY = 'tl:transfer';
@@ -48,12 +44,16 @@ export interface NetHandlers {
   profile?: (p: Profile, old: Profile | undefined) => void;
   seasonBoard?: (rows: SeasonBoard[]) => void;
   ratingBoard?: (rows: RatingBoard[]) => void;
-  /** The public room list changed. */
-  listings?: (rows: RoomListing[]) => void;
+  /** The public room list of one server changed. */
+  listings?: (region: string, rows: RoomListing[]) => void;
+  /** Home: a signed pass for playing on another server. */
+  pass?: (pass: string) => void;
   chat?: (e: ChatEv) => void;
   invite?: (e: InviteEv) => void;
   friends?: (rows: Friend[]) => void;
   challenge?: (c: Challenge, old: Challenge | undefined) => void;
+  /** This player's finished ranked seasons; `fresh` marks one just awarded. */
+  trophies?: (rows: Trophy[], fresh: Trophy | null) => void;
   /** This device started (or stopped) playing with another device's progress. */
   owner?: () => void;
   state?: (s: ConnState) => void;
@@ -62,6 +62,19 @@ export interface NetHandlers {
 
 export class Net {
   conn: DbConnection | null = null;
+  private readonly tokenKey: string;
+  /** Held for the life of the page by the one tab that owns the saved identity. */
+  private readonly ownerLock: string;
+
+  /**
+   * One server's connection. The home connection (`account`) also follows the player's progress,
+   * friends and the boards; the others only carry rooms.
+   */
+  constructor(public readonly region: Region = HOME, public readonly account = true) {
+    this.tokenKey = `tl:token:${region.uri}/${region.db}`;
+    this.ownerLock = `tl:owner:${region.uri}/${region.db}`;
+  }
+
   identity: Identity | null = null;
   /** Whose progress this device plays with (itself unless linked with a progress code). */
   owner: Identity | null = null;
@@ -79,6 +92,8 @@ export class Net {
   /** True when this tab owns the saved identity, so its token should outlive the tab. */
   private ownsSaved = false;
   private ownerChecked = false;
+  /** Trophies that arrive after the first load are new ones, worth announcing. */
+  private trophiesLoaded = false;
 
   get myKey(): string {
     return this.identity ? this.identity.toHexString() : '';
@@ -90,14 +105,14 @@ export class Net {
    * testing). A tab that already has a session identity keeps it across reloads.
    */
   private async pickToken(): Promise<string | undefined> {
-    const session = sessionStorage.getItem(TOKEN_KEY) ?? undefined;
-    const saved = localStorage.getItem(TOKEN_KEY) ?? undefined;
+    const session = sessionStorage.getItem(this.tokenKey) ?? undefined;
+    const saved = localStorage.getItem(this.tokenKey) ?? undefined;
     if (!this.ownerChecked) {
       this.ownerChecked = true;
       // Web Locks need a secure context; plain-http LAN play simply stays per-tab.
       if ('locks' in navigator) {
         this.ownsSaved = await new Promise<boolean>((resolve) => {
-          void navigator.locks.request(OWNER_LOCK, { ifAvailable: true }, (lock) => {
+          void navigator.locks.request(this.ownerLock, { ifAvailable: true }, (lock) => {
             resolve(!!lock);
             return lock ? new Promise<void>(() => {}) : undefined; // hold until the page closes
           });
@@ -110,8 +125,8 @@ export class Net {
   }
 
   private saveToken(token: string): void {
-    sessionStorage.setItem(TOKEN_KEY, token);
-    if (this.ownsSaved) localStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(this.tokenKey, token);
+    if (this.ownsSaved) localStorage.setItem(this.tokenKey, token);
   }
 
   /** Connect (retrying with backoff until it works). Resolves on the first successful connection. */
@@ -125,8 +140,8 @@ export class Net {
         const wake = setTimeout(() => this.h.state?.('waking'), 3000);
         let established = false;
         DbConnection.builder()
-          .withUri(STDB_URI)
-          .withDatabaseName(STDB_DB)
+          .withUri(this.region.uri)
+          .withDatabaseName(this.region.db)
           .withToken(savedToken)
           .withConfirmedReads(false) // updates arrive as soon as they commit in memory
           .withAutomaticReconnect({ minDelayMs: 500, maxDelayMs: 8000 })
@@ -139,7 +154,7 @@ export class Net {
             this.register(conn);
             this.subscribeSelf(conn, identity);
             // Spare tabs are separate players, not this browser's returning one.
-            if (this.ownsSaved) void conn.reducers.registerTransfer({ key: transferKey() }).catch(() => {});
+            if (this.ownsSaved && this.account) void conn.reducers.registerTransfer({ key: transferKey() }).catch(() => {});
             this.h.state?.('connected');
             resolve();
           })
@@ -164,8 +179,8 @@ export class Net {
             if (established) return; // the SDK's automatic reconnect handles established connections
             console.warn('connect failed', err);
             if (/token|auth|401|403/i.test(String(err))) {
-              sessionStorage.removeItem(TOKEN_KEY);
-              localStorage.removeItem(TOKEN_KEY);
+              sessionStorage.removeItem(this.tokenKey);
+              localStorage.removeItem(this.tokenKey);
             }
             const delay = BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
             attempt++;
@@ -222,6 +237,10 @@ export class Net {
     db.friend.onDelete(friends);
     db.challenge.onInsert((_c: EventContext, c) => h().challenge?.(c, undefined));
     db.challenge.onUpdate((_c: EventContext, o, c) => h().challenge?.(c, o));
+    const mine = () => [...db.trophy.iter()].filter((t) => this.owner && t.owner.isEqual(this.owner));
+    db.trophy.onInsert((_c: EventContext, t) => h().trophies?.(mine(), this.trophiesLoaded ? t : null));
+    db.trophy.onUpdate(() => h().trophies?.(mine(), null));
+    db.trophy.onDelete(() => h().trophies?.(mine(), null));
     const link = () => this.followOwner(conn);
     db.accountLink.onInsert(link);
     db.accountLink.onUpdate(link);
@@ -234,7 +253,8 @@ export class Net {
     db.ratingBoard.onInsert(ladder);
     db.ratingBoard.onUpdate(ladder);
     db.ratingBoard.onDelete(ladder);
-    const listings = () => h().listings?.([...db.roomListing.iter()]);
+    db.passEv.onInsert((_c: EventContext, e) => h().pass?.(e.pass));
+    const listings = () => h().listings?.(this.region.id, [...db.roomListing.iter()]);
     db.roomListing.onInsert(listings);
     db.roomListing.onUpdate(listings);
     db.roomListing.onDelete(listings);
@@ -249,12 +269,21 @@ export class Net {
         tables.pongEv.where((r) => r.to.eq(me)),
         tables.kickEv.where((r) => r.to.eq(me)),
         tables.inviteEv.where((r) => r.to.eq(me)),
+      ]);
+    conn.subscriptionBuilder()
+      .onError((ctx) => console.error('room list subscription failed', ctx.event))
+      .subscribe(['SELECT * FROM room_listing']);
+    if (!this.account) return;
+    conn.subscriptionBuilder()
+      .onError((ctx) => console.error('account subscription failed', ctx.event))
+      .subscribe([
         tables.accountLink.where((r) => r.identity.eq(me)),
+        tables.passEv.where((r) => r.to.eq(me)),
       ]);
     this.followOwner(conn);
     conn.subscriptionBuilder()
       .onError((ctx) => console.error('board subscription failed', ctx.event))
-      .subscribe(['SELECT * FROM season_board', 'SELECT * FROM rating_board', 'SELECT * FROM room_listing']);
+      .subscribe(['SELECT * FROM season_board', 'SELECT * FROM rating_board']);
   }
 
   /** The owner key as a hex string, for comparing with rows. */
@@ -272,13 +301,18 @@ export class Net {
     this.ownerSub = conn.subscriptionBuilder()
       .onApplied(() => {
         this.safe.friends?.([...conn.db.friend.iter()].filter((f) => f.owner.isEqual(owner)));
+        this.safe.trophies?.([...conn.db.trophy.iter()].filter((t) => t.owner.isEqual(owner)), null);
+        this.trophiesLoaded = true;
         this.safe.owner?.();
+        // A season may have ended while this player was away.
+        void conn.reducers.checkSeason({}).catch(() => {});
       })
       .onError((ctx) => console.error('profile subscription failed', ctx.event))
       .subscribe([
         tables.profile.where((r) => r.identity.eq(owner)),
         tables.friend.where((r) => r.owner.eq(owner)),
         tables.challenge.where((r) => r.owner.eq(owner)),
+        tables.trophy.where((r) => r.owner.eq(owner)),
       ]);
     if (old && !old.isEnded()) old.unsubscribe();
   }
@@ -364,12 +398,12 @@ export function errorText(e: unknown): string {
  * Open an extra, throwaway connection with a brand-new identity (no saved token).
  * Used by CPU players: each bot is a real client that joins the room and calls `sync`.
  */
-export function openBotConnection(): Promise<{ conn: DbConnection; identity: Identity }> {
+export function openBotConnection(region: Region): Promise<{ conn: DbConnection; identity: Identity }> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Bot connection timed out')), 15000);
     DbConnection.builder()
-      .withUri(STDB_URI)
-      .withDatabaseName(STDB_DB)
+      .withUri(region.uri)
+      .withDatabaseName(region.db)
       .withConfirmedReads(false)
       .onConnect((conn, identity) => {
         clearTimeout(timer);

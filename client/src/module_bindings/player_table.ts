@@ -45,4 +45,7 @@ export default __t.row({
   empUntilMicros: __t.i64().name("emp_until_micros"),
   trail: __t.u8(),
   rating: __t.u16(),
+  powerWeapon: __t.u8().name("power_weapon"),
+  look: __t.u32(),
+  homeId: __t.string().name("home_id"),
 });

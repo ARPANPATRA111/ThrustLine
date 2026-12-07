@@ -5,7 +5,8 @@ import type { Identity } from 'spacetimedb';
 import * as C from '@shared/config';
 import { MAPS, MAP_H, MAP_NAMES, MAP_W, PICKUP_DROP, PICKUP_SHIELD, inZone, movesAround } from '@shared/map';
 import { fuseTicks, grenadePath } from '@shared/grenade';
-import { GRENADES, NADE_EMP, NADE_IMPACT, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_SMG, W_SNIPER, canThrow, effectiveNade, isGun, pickupActive } from '@shared/weapons';
+import { castTiles } from '@shared/raycast';
+import { GRENADES, NADE_EMP, NADE_IMPACT, NADE_ROCKET, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, W_SMG, W_SNIPER, canThrow, effectiveNade, flightDrag, isGun, isPower, pickupActive } from '@shared/weapons';
 import type { BoomEv, ChatEv, EmoteEv, Flag, Grenade, Hill, HitEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, Pstate, Room, ShotEv } from '../module_bindings/types';
 import type { Net } from '../net/connection';
 import type { TimeSync } from '../net/timesync';
@@ -30,16 +31,17 @@ import { guard } from '../ui/guard';
 
 const STEP = 1 / C.SIM_HZ;
 /** Gun id -> sound name (knife and frag have their own cues). */
-const WEAPON_SOUND: Record<number, 'pistol' | 'ar' | 'smg' | 'shotgun' | 'sniper' | 'rail'> = {
+const WEAPON_SOUND: Record<number, 'pistol' | 'ar' | 'smg' | 'shotgun' | 'sniper' | 'rail' | 'rocket'> = {
   [W_PISTOL]: 'pistol',
   1: 'ar',
   2: 'shotgun',
   [W_SNIPER]: 'sniper',
   [W_SMG]: 'smg',
   [W_RAIL]: 'rail',
+  [W_ROCKET]: 'rocket',
 };
 /** Atlas sprite for each grenade type. */
-const NADE_SPRITE = ['w5', 'nade1', 'nade2'];
+const NADE_SPRITE = ['w5', 'nade1', 'nade2', 'rocket'];
 /** Tracer colour and thickness per gun. */
 function tracerStyle(w: number): { color: number; width: number; fadeMs: number } {
   if (w === W_RAIL) return { color: 0x67e8f9, width: 7, fadeMs: 420 }; // a beam that hangs in the air
@@ -200,12 +202,17 @@ export class Game implements WorldView {
   private flagLayer = new Container();
   private pickupLayer = new Container();
   private grenadeLayer = new Container();
+  /** Railgun laser sights: everyone sees where a railgun is pointing. */
+  private laserLayer = new Container();
+  private lasers: Sprite[] = [];
   private playerLayer = new Container();
   private emoteLayer = new Container();
   private chats = new Map<string, ChatView>();
   /** Watching a room without a seat in it: whose view the camera follows. */
   spectating = false;
   spectateKey = '';
+  /** Spectators: after the watched player dies, the view rests on the spot before moving on. */
+  private specHold: { x: number; y: number; until: number; next: string } | null = null;
   /** The last few seconds as drawn, and the killcam replaying them. */
   private tape: TapeFrame[] = [];
   private tapeTracers: number[] = [];
@@ -259,7 +266,7 @@ export class Game implements WorldView {
     private app: Application,
     atlas: Atlas,
     private audio: Audio,
-    private net: Net,
+    public net: Net,
     private time: TimeSync,
     private controls: Input,
     private hud: Hud,
@@ -283,7 +290,7 @@ export class Game implements WorldView {
     this.acidSheet.visible = false;
     this.hillGfx.visible = false;
     this.world.addChild(
-      this.mapLayer, this.acidLayer, this.hillGfx, this.baseGfx, this.pickupLayer, this.grenadeLayer, this.playerLayer, this.tapeLayer, this.flagLayer, this.emoteLayer, this.acidSheet,
+      this.mapLayer, this.acidLayer, this.hillGfx, this.baseGfx, this.pickupLayer, this.laserLayer, this.grenadeLayer, this.playerLayer, this.tapeLayer, this.flagLayer, this.emoteLayer, this.acidSheet,
       this.particles.normal, this.aimLine, this.effects.layer, this.particles.additive, this.effects.textLayer,
     );
     this.radar = new Radar(this.tex);
@@ -368,6 +375,7 @@ export class Game implements WorldView {
     this.tape = [];
     this.spectating = false;
     this.spectateKey = '';
+    this.specHold = null;
     this.deathSpot = null;
     this.localEmoteAt = 0;
     this.hill = null;
@@ -508,6 +516,7 @@ export class Game implements WorldView {
           em.y = this.deathSpot.y;
         }
       }
+      this.localView.setLook(p.look);
       this.refreshColors();
       return;
     }
@@ -531,6 +540,7 @@ export class Game implements WorldView {
     }
     r.row = p;
     r.view.setName(p.isBot ? `${p.name}` : p.name);
+    r.view.setLook(p.look);
     this.refreshColors();
   }
 
@@ -556,7 +566,7 @@ export class Game implements WorldView {
   pickupUpsert(p: Pickup): void {
     let v = this.pickups.get(p.id);
     if (!v) {
-      const sprite = new Sprite(this.tex[`pk${p.kind}`]);
+      const sprite = new Sprite(this.tex[p.kind === PICKUP_DROP && p.content === W_ROCKET ? 'pk4r' : `pk${p.kind}`]);
       sprite.anchor.set(0.5);
       const baseY = p.ty * C.TILE + C.TILE / 2;
       sprite.position.set(p.tx * C.TILE + C.TILE / 2, baseY);
@@ -695,8 +705,9 @@ export class Game implements WorldView {
     const ticks = fuseTicks(g.fuseMs);
     const sprite = new Sprite(this.tex[NADE_SPRITE[g.kind] ?? 'w5']);
     sprite.anchor.set(0.5);
+    if (g.kind === NADE_ROCKET) sprite.rotation = Math.atan2(g.vy0, g.vx0);
     this.grenadeLayer.addChild(sprite);
-    this.grenades.set(g.id, { row: g, path: grenadePath(this.map, g.x0, g.y0, g.vx0, g.vy0, ticks, g.zeroG), ticks, thrownMs: Number(g.thrownMicros) / 1000, sprite });
+    this.grenades.set(g.id, { row: g, path: grenadePath(this.map, g.x0, g.y0, g.vx0, g.vy0, ticks, g.zeroG, flightDrag(g.kind)), ticks, thrownMs: Number(g.thrownMicros) / 1000, sprite });
   }
 
   grenadeDelete(g: Grenade): void {
@@ -757,6 +768,11 @@ export class Game implements WorldView {
     const pos = this.positionOf(vKey);
     if (pos) this.deathBurst(pos.x, pos.y, this.colorOf(vKey));
     if (vKey === this.net.myKey && !self && kKey !== vKey) this.startKillcam(kKey);
+    if (this.spectating && vKey === this.spectateKey) {
+      // Show how it happened, then stay with whoever did it.
+      const next = self ? '' : kKey;
+      if (!next || !this.startKillcam(next)) this.specHold = { x: pos?.x ?? this.camera.x, y: pos?.y ?? this.camera.y, until: performance.now() + 1800, next };
+    }
     if (vKey === this.net.myKey) {
       this.killedBy = self ? (e.cause === C.CAUSE_ACID ? 'Dissolved in acid' : 'Blown up by your own grenade') : `Eliminated by ${killer?.name ?? '?'}`;
       const hp = killer?.alive ? Math.ceil(killer.hp) : 0;
@@ -792,17 +808,17 @@ export class Game implements WorldView {
     if (v) this.effects.ring(v.sprite.x, v.sprite.y, 40, [0xff4d6d, 0xfbbf24, 0x7cff4f, 0x22d3ee, 0xffd54a][e.kind] ?? 0xffffff, 0.4, true);
     if (e.identity.toHexString() === this.net.myKey) {
       this.audio.play('pickup', 0.7);
-      if (e.kind === PICKUP_DROP) this.hud.showNotice('RAILGUN · 3 SHOTS', '#67e8f9', 1.8);
+      if (e.kind === PICKUP_DROP) this.hud.showNotice(e.content === W_ROCKET ? `ROCKET LAUNCHER · ${WEAPONS[W_ROCKET].mag} ROCKETS` : `RAILGUN · ${C.RAIL_SHOTS} SHOTS`, e.content === W_ROCKET ? '#ff7a45' : '#67e8f9', 1.8);
       if (e.kind === PICKUP_SHIELD) this.hud.showNotice('SHIELD UP', '#22d3ee', 1.2);
     } else if (e.kind === PICKUP_DROP) {
-      this.hud.showNotice(`${this.rowOf(e.identity.toHexString())?.name ?? 'Someone'} has the railgun`, '#ffd54a', 2);
+      this.hud.showNotice(`${this.rowOf(e.identity.toHexString())?.name ?? 'Someone'} has the ${e.content === W_ROCKET ? 'rocket launcher' : 'railgun'}`, '#ffd54a', 2);
     }
   }
 
   /** A room-wide announcement from the server. */
   onNotice(e: NoticeEv): void {
-    if (e.kind === C.NOTICE_AIRDROP) {
-      this.hud.showNotice('AIRDROP INCOMING', '#ffd54a', 2.5);
+    if (e.kind === C.NOTICE_AIRDROP || e.kind === C.NOTICE_AIRDROP_ROCKET) {
+      this.hud.showNotice(e.kind === C.NOTICE_AIRDROP_ROCKET ? 'ROCKET LAUNCHER DROP' : 'RAILGUN DROP', '#ffd54a', 2.5);
       this.audio.play('alarm', 0.5);
     } else if (e.kind === C.NOTICE_HILL_MOVED) {
       this.hud.showNotice('THE HILL MOVED', '#22d3ee', 2);
@@ -998,17 +1014,18 @@ export class Game implements WorldView {
     return this.killcam !== null;
   }
 
-  private startKillcam(killer: string): void {
+  private startKillcam(killer: string): boolean {
     let secs = 0;
     let from = this.tape.length;
     while (from > 0 && secs < 2) secs += this.tape[--from].dt;
-    if (secs < 0.5) return;
+    if (secs < 0.5) return false;
     this.killcam = { frames: this.tape.slice(from), i: 0, acc: 0, killer };
     this.playerLayer.visible = false;
     this.emoteLayer.visible = false;
     this.tapeLayer.visible = true;
     this.hud.showBanner('KILLCAM', '#ff4d6d', 1.2);
     this.onKillcamChange();
+    return true;
   }
 
   skipKillcam(): void {
@@ -1022,7 +1039,9 @@ export class Game implements WorldView {
     this.emoteLayer.visible = true;
     this.tapeLayer.visible = false;
     if (!this.killcam) return;
+    const killer = this.killcam.killer;
     this.killcam = null;
+    if (this.spectating && this.remotes.get(killer)?.row.alive) this.spectateKey = killer;
     if (this.deathSpot) this.camera.snapTo(this.deathSpot.x, this.deathSpot.y);
     if (notify) this.onKillcamChange();
   }
@@ -1045,6 +1064,7 @@ export class Game implements WorldView {
       if (!v) {
         const row = this.rowOf(b.key);
         v = new SoldierView(this.tex, row?.name ?? '', row?.colorIdx ?? 0);
+        v.setLook(row?.look ?? 0);
         v.setColor(row?.colorIdx ?? 0, this.teams ? row?.team ?? 0 : 0, false);
         this.tapeLayer.addChild(v.root);
         this.tapeViews.set(b.key, v);
@@ -1076,6 +1096,48 @@ export class Game implements WorldView {
       secs += this.tape[i].dt;
       if (secs > TAPE_SEC) { this.tape.splice(0, i); break; }
     }
+  }
+
+  /** A thin red line from every railgun to the first wall along its aim. */
+  private drawLasers(on: boolean): void {
+    let n = 0;
+    const draw = (x: number, y: number, aim: number) => {
+      const dx = Math.cos(aim);
+      const dy = Math.sin(aim);
+      const ox = x + dx * 20;
+      const oy = y + dy * 20;
+      const len = castTiles(this.map, ox, oy, dx, dy, WEAPONS[W_RAIL].range);
+      let s = this.lasers[n];
+      if (!s) {
+        s = new Sprite(this.tex.tracer);
+        s.anchor.set(0, 0.5);
+        s.tint = 0xff3b5c;
+        s.blendMode = 'add';
+        this.laserLayer.addChild(s);
+        this.lasers.push(s);
+      }
+      s.visible = true;
+      s.position.set(ox, oy);
+      s.rotation = aim;
+      s.scale.set(len / 8, 0.45);
+      s.alpha = 0.5 + Math.sin(performance.now() / 90) * 0.12;
+      n++;
+    };
+    if (on) {
+      const local = this.local;
+      if (local?.alive && local.weapon === W_RAIL && this.localView?.root.visible) draw(this.localView.root.x, this.localView.root.y - 30, local.aim);
+      for (const r of this.remotes.values()) {
+        if (r.row.alive && r.hasSample && r.view.root.visible && r.s.weapon === W_RAIL) draw(r.s.x, r.s.y - 30, r.s.aim);
+      }
+    }
+    for (let i = n; i < this.lasers.length; i++) this.lasers[i].visible = false;
+  }
+
+  /** What the spectator bar shows about the player being watched. */
+  spectateInfo(): { name: string; hp: number; shield: number; weapon: number } | null {
+    const r = this.remotes.get(this.spectateKey);
+    if (!r || !r.row.alive) return null;
+    return { name: r.row.name, hp: Math.ceil(r.row.hp), shield: Math.ceil(r.row.shield), weapon: r.s.weapon };
   }
 
   /** Spectators: the players the camera can follow, in a stable order. */
@@ -1325,6 +1387,8 @@ export class Game implements WorldView {
       if (now < Number(r.row.empUntilMicros) / 1000 && Math.random() < dt * 16) this.sparks(r.s.x, r.s.y - 30, 0x67e8f9, 1);
     }
 
+    this.drawLasers(playing && !this.killcam);
+
     // --- Grenades: look up the precomputed path at the current server time ---
     for (const g of this.grenades.values()) {
       const tf = Math.max(0, Math.min(g.ticks, ((now - g.thrownMs) * C.GRENADE_TICK_HZ) / 1000));
@@ -1333,6 +1397,10 @@ export class Game implements WorldView {
       const f = tf - i;
       g.sprite.x = g.path[i * 2] + (g.path[j * 2] - g.path[i * 2]) * f;
       g.sprite.y = g.path[i * 2 + 1] + (g.path[j * 2 + 1] - g.path[i * 2 + 1]) * f;
+      if (g.row.kind === NADE_ROCKET) {
+        if (Math.random() < this.particleScale) this.particles.emit({ tex: this.tex.smoke, x: g.sprite.x - Math.cos(g.sprite.rotation) * 10, y: g.sprite.y - Math.sin(g.sprite.rotation) * 10, vx: (Math.random() - 0.5) * 30, vy: (Math.random() - 0.5) * 30, life: 0.5, scale0: 0.35, scale1: 0.9, color: 0xb8c2e0, additive: false, drag: 2 });
+        continue;
+      }
       g.sprite.rotation += dt * 8 * Math.sign(g.row.vx0 || 1) * Math.min(1, (g.ticks - tf) / 60 + 0.2);
       // Blink faster as the fuse runs out.
       const left = (g.ticks - tf) / C.GRENADE_TICK_HZ;
@@ -1413,10 +1481,18 @@ export class Game implements WorldView {
     this.updateChats(pnow);
     if (playing && !this.killcam) this.recordTape(dt);
     const cam = this.camera;
-    if (this.spectating && !this.remotes.get(this.spectateKey)?.row.alive) this.spectateKey = this.spectateTargets()[0]?.key ?? '';
+    const hold = this.spectating && !this.killcam ? this.specHold : null;
+    if (hold && pnow >= hold.until) {
+      this.specHold = null;
+      if (this.remotes.get(hold.next)?.row.alive) this.spectateKey = hold.next;
+    }
+    if (this.spectating && !this.killcam && !this.specHold && !this.remotes.get(this.spectateKey)?.row.alive) this.spectateKey = this.spectateTargets()[0]?.key ?? '';
     const watched = this.spectating ? this.remotes.get(this.spectateKey) : undefined;
     if (this.killcam) {
       this.stepKillcam(dt);
+    } else if (this.specHold) {
+      cam.hold(dt);
+      cam.snapTo(this.specHold.x, this.specHold.y);
     } else if (watched?.hasSample && watched.row.alive && playing) {
       cam.follow(watched.s.x, watched.s.y - C.PLAYER_H / 2, watched.s.aim, watched.s.weapon === W_SNIPER, dt);
     } else if ((!local || !local.alive || !playing) && this.running) {
@@ -1499,7 +1575,7 @@ export class Game implements WorldView {
       this.hud.setEmp(row.alive ? Math.max(0, local.empUntilMs - now) / 1000 : 0);
       this.hud.setWeapon(local.weapon);
       const w = local.weapon;
-      if (w === W_RAIL) {
+      if (isPower(w)) {
         this.hud.setAmmo(String(local.power), '');
       } else if (isGun(w)) {
         if (this.rules.infiniteAmmo) this.hud.setAmmo('∞', '');
@@ -1552,6 +1628,13 @@ export class Game implements WorldView {
 
   /** One line under the timer: who holds the hill and when it moves. */
   private updateHillChip(now: number): void {
+    if (this.room?.duel && this.room.state === 1 && this.localRow) {
+      const opp = [...this.remotes.values()].find((r) => !r.row.isBot)?.row ?? [...this.remotes.values()][0]?.row;
+      const mine = this.localRow.kills;
+      const theirs = opp?.kills ?? 0;
+      this.hud.setHill(`FIRST TO ${C.duelKills(this.room.dev)} · ${mine}–${theirs}`, mine > theirs ? 'mine' : mine < theirs ? 'enemy' : 'open');
+      return;
+    }
     const h = this.hill;
     if (!h || this.room?.state !== 1) {
       this.hud.setHill(null, '');
@@ -1614,7 +1697,8 @@ export class Game implements WorldView {
     for (const r of this.remotes.values()) {
       if (!r.row.alive || !r.hasSample) continue;
       const ally = myTeam !== 0 && r.row.team === myTeam;
-      const fired = this.firedAt.get(r.key);
+      // A duel is about finding each other: the opponent always shows.
+      const fired = this.room?.duel ? now : this.firedAt.get(r.key);
       out.push({ x: r.s.x, y: r.s.y - C.PLAYER_H / 2, color: this.colorOf(r.key), kind: ally ? 'ally' : 'enemy', firedAgo: fired === undefined ? Infinity : now - fired });
     }
     for (const p of this.pickups.values()) {
@@ -1671,7 +1755,9 @@ export class Game implements WorldView {
       booms: this.booms,
       remotes: [...this.remotes.values()].map((r) => ({ name: r.row.name, alive: r.row.alive, x: r.s.x, y: r.s.y, ...toScreen(r.s.x, r.s.y - C.PLAYER_H / 2) })),
       kills: this.allPlayers().reduce((n, p) => n + p.kills, 0),
-      pickups: [...this.pickups.values()].map((p) => ({ kind: p.row.kind, tx: p.row.tx, ty: p.row.ty, ready: p.row.availableAtMicros === 0n })),
+      pickups: [...this.pickups.values()].map((p) => ({ kind: p.row.kind, tx: p.row.tx, ty: p.row.ty, ready: p.row.availableAtMicros === 0n, content: p.row.content })),
+      rockets: [...this.grenades.values()].filter((g) => g.row.kind === NADE_ROCKET).length,
+      lasers: this.lasers.filter((l) => l.visible).length,
       mapId: this.mapId,
       flags: [...this.flags.values()].map((v) => ({ team: v.row.team, state: v.row.state, x: v.row.x, y: v.row.y, caps: v.row.caps, carrier: v.row.carrier ? this.rowOf(v.row.carrier.toHexString())?.name ?? null : null })),
       hill: this.hill ? { idx: this.hill.idx, state: this.hill.state, zone: this.map.hills[this.hill.idx], mine: this.hillIsMine(this.hill) } : null,

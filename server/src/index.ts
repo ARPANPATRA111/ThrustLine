@@ -4,14 +4,16 @@
 // spawns, teams and the clock). There is no continuous tick: timed things are one-shot
 // schedules, and everything else happens inside the 20 Hz `sync` reducer.
 import { schema, table, t, SenderError, type Infer, type InferSchema, type ReducerCtx } from 'spacetimedb/server';
-import { ScheduleAt, type Identity } from 'spacetimedb';
+import { Identity, ScheduleAt } from 'spacetimedb';
 import { SUSPECT_LIMIT, banMinutes, banText, decayScore, strikeWeight } from './shared/anticheat';
 import { CHALLENGES, type RoundStats, advance, dailyChallenges, dayOf } from './shared/challenges';
 import * as C from './shared/config';
 import * as R from './shared/rating';
+import { type Record_, allowedLook, seasonReset } from './shared/cosmetics';
+import { hmacSha256, sameHex } from './shared/hmac';
 import { MAPS, MAP_H, MAP_W, inZone, PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_HEALTH, PICKUP_SHIELD, T_ACID, T_SOLID, boxTouchesTile, movesAround, restingY, spawnWorldPos, type TilePos } from './shared/map';
-import { GRENADES, NADE_EMP, NADE_IMPACT, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, PRIMARIES, allowedWeapons, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, grenadeDamage, isGun, isPrimary, nadeCooldownSec, nadeOptions, pickupActive } from './shared/weapons';
-import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, ticksToFuseMs } from './shared/grenade';
+import { GRENADES, NADE_EMP, NADE_IMPACT, NADE_ROCKET, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, PRIMARIES, allowedWeapons, burstsOnContact, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, flightDrag, grenadeDamage, isCarriedNade, isGun, isPower, isPrimary, nadeCooldownSec, nadeOptions, pickupActive, powerOptions } from './shared/weapons';
+import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, stepGrenade, ticksToFuseMs } from './shared/grenade';
 import { pickSpawn, pickSpot, shuffledSpawnOrder, type Point } from './shared/spawn';
 import { lineOfSight } from './shared/raycast';
 import { isStandingOn } from './shared/physics';
@@ -87,6 +89,8 @@ const room = table(
     mapId: t.u8().default(0),
     /** Shown in the public room list (Quick Play rooms always are). */
     listed: t.bool().default(false),
+    /** A 1v1 duel: two people, first to DUEL_KILLS. One person waiting plays a CPU meanwhile. */
+    duel: t.bool().default(false),
   },
 );
 
@@ -137,6 +141,12 @@ const player = table(
     trail: t.u8().default(0),
     /** Skill rating shown to the room; 0 while the player is still placing. */
     rating: t.u16().default(0),
+    /** Which airdrop weapon `power` counts shots for. */
+    powerWeapon: t.u8().default(W_RAIL),
+    /** What this pilot wears (see shared/cosmetics.ts). */
+    look: t.u32().default(0),
+    /** Match servers: the player's identity on the home server (hex), for friend requests. */
+    homeId: t.string().default(''),
   },
 );
 
@@ -333,6 +343,8 @@ const pickup = table(
     tx: t.u16(),
     ty: t.u16(),
     availableAtMicros: t.i64(),
+    /** Airdrops: the weapon inside. */
+    content: t.u8().default(W_RAIL),
   },
 );
 
@@ -421,6 +433,24 @@ const profile = table(
     peakRating: t.f32().default(R.RATING_START),
     /** Rated rounds left early, each counted as a loss. */
     abandons: t.u32().default(0),
+    /** Chosen wearables, packed (see shared/cosmetics.ts). */
+    look: t.u32().default(0),
+    /** The ranked season (C.seasonOf) the rating belongs to; 0 before the first. */
+    rankSeason: t.u32().default(0),
+    /** Highest placed rating this ranked season, which decides its medal. */
+    seasonPeak: t.f32().default(0),
+  },
+);
+
+/** How each player finished each ranked season. Public: the profile shows its own history. */
+const trophy = table(
+  { name: 'trophy', public: true },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    owner: t.identity().index('btree'),
+    season: t.u32(),
+    tier: t.u8(),
+    rating: t.u16(),
   },
 );
 
@@ -432,6 +462,7 @@ const ratingBoard = table(
     name: t.string(),
     rating: t.u16(),
     ratedRounds: t.u32(),
+    season: t.u32().default(0),
   },
 );
 
@@ -456,6 +487,7 @@ const roomListing = table(
     teams: t.bool(),
     /** Average rating of the placed players in the room, 0 if none. */
     rating: t.u16(),
+    duel: t.bool().default(false),
   },
 );
 
@@ -625,7 +657,7 @@ const boomEv = table(
 );
 const pickupEv = table(
   { name: 'pickup_ev', public: true, event: true },
-  { roomId: t.u64(), identity: t.identity(), kind: t.u8(), pickupId: t.u64() },
+  { roomId: t.u64(), identity: t.identity(), kind: t.u8(), pickupId: t.u64(), content: t.u8().default(W_RAIL) },
 );
 const pongEv = table(
   { name: 'pong_ev', public: true, event: true },
@@ -661,7 +693,85 @@ const noticeEv = table(
   { roomId: t.u64(), kind: t.u8(), x: t.f32(), y: t.f32() },
 );
 
+// ---------- Regions (see "Regions" below) ----------
+/** How this server takes part. Private, one row (id 0), set by the owner with `spacetime sql`. */
+const region = table(
+  { name: 'region' },
+  {
+    id: t.u8().primaryKey(),
+    /** 'home' keeps everyone's progress; 'match' only hosts rounds and reports them home. */
+    role: t.string(),
+    /** Shared by every server: signs the passes players carry between them. */
+    secret: t.string(),
+    /** First letters this server gives its room codes, so a code says which server it is on. */
+    codeFirst: t.string(),
+    /** Home: the match server to collect finished rounds from, and a login there. */
+    peerUrl: t.string(),
+    peerDb: t.string(),
+    peerToken: t.string(),
+    /** Home: the last result already collected, and when results last came in. */
+    lastPulled: t.u64(),
+    lastHitMicros: t.i64(),
+    /** Match servers: the home server's login there (hex), allowed to clear collected results. */
+    trusted: t.string(),
+  },
+);
+/** Match servers: what each visiting player's home server vouched for. Private. */
+const guest = table(
+  { name: 'guest' },
+  {
+    identity: t.identity().primaryKey(),
+    /** Their identity on the home server, hex. */
+    owner: t.string(),
+    name: t.string(),
+    xp: t.u32(),
+    wins: t.u32(),
+    kills: t.u32(),
+    rating: t.f32(),
+    ratedRounds: t.u32(),
+    peakRating: t.f32(),
+    look: t.u32(),
+  },
+);
+/**
+ * Match servers: finished rounds waiting for the home server to collect them. Public, so home can
+ * read it over HTTP; it holds nothing but round stats.
+ */
+const outbox = table(
+  { name: 'outbox', public: true },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    owner: t.string(),
+    name: t.string(),
+    kills: t.u32(),
+    deaths: t.u32(),
+    score: t.i32(),
+    won: t.bool(),
+    contested: t.bool(),
+    rated: t.bool(),
+    change: t.f32(),
+    abandon: t.bool(),
+  },
+);
+const pullJob = table(
+  { name: 'pull_job' },
+  {
+    scheduledId: t.u64().primaryKey().autoInc(),
+    scheduledAt: t.scheduleAt(),
+  },
+);
+/** A signed pass for one player, to show a match server. */
+const passEv = table(
+  { name: 'pass_ev', public: true, event: true },
+  { to: t.identity(), pass: t.string() },
+);
+
 const spacetimedb = schema({
+  region,
+  guest,
+  outbox,
+  pullJob,
+  passEv,
   room,
   player,
   pstate,
@@ -687,6 +797,7 @@ const spacetimedb = schema({
   profile,
   seasonBoard,
   ratingBoard,
+  trophy,
   roomListing,
   transferKey,
   legacyProfile,
@@ -1045,7 +1156,7 @@ function applyDamage(ctx: Ctx, victim: PlayerRow, amount: number, attacker: Iden
   victim.power = 0;
   result.carrier = dropFlag(ctx, victim);
   if (selfInflicted) victim.score += C.SCORE_SELF_DEATH;
-  victim.respawnAtMicros = scheduleRespawn(ctx, victim, C.RESPAWN_SEC);
+  victim.respawnAtMicros = scheduleRespawn(ctx, victim, ctx.db.room.id.find(victim.roomId)?.duel ? C.DUEL_RESPAWN_SEC : C.RESPAWN_SEC);
   const meta = ctx.db.pmeta.identity.find(victim.identity);
   if (meta && pos) ctx.db.pmeta.identity.update({ ...meta, hasDeath: true, deathX: pos.x, deathY: pos.y });
   ctx.db.killEv.insert({ roomId: victim.roomId, killer: attacker, victim: victim.identity, cause, bounty: result.bounty, teamkill: teamkill && !selfInflicted });
@@ -1171,7 +1282,10 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     nade: 0,
     empUntilMicros: 0n,
     trail: 0,
-    rating: isBot ? 0 : shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))),
+    rating: isBot ? 0 : shownRating(profileFor(ctx, ctx.sender)),
+    powerWeapon: W_RAIL,
+    look: isBot ? 0 : lookOf(ctx, ctx.sender),
+    homeId: (!isBot && isMatchServer(ctx) && ctx.db.guest.identity.find(ctx.sender)?.owner) || '',
   });
   ctx.db.pstate.insert({ identity: ctx.sender, roomId: r.id, x: start.x, y: start.y, vx: 0, vy: 0, aim: 0, flags: 0, weapon: 0, seq: 0, serverMicros: now, sentMs: nowMs(ctx) });
   ctx.db.pmeta.insert({
@@ -1217,9 +1331,14 @@ function removePlayer(ctx: Ctx, identity: Identity): void {
   if (!p) return;
   ctx.db.player.identity.delete(identity);
 
-  const r = ctx.db.room.id.find(p.roomId);
+  let r = ctx.db.room.id.find(p.roomId);
   if (!r) return;
   const rest = roomPlayers(ctx, r.id);
+  // A duel needs two people: the one left wins nothing but waits for the next opponent.
+  if (r.duel && !p.isBot && r.state === ROOM_PLAYING && rest.filter((q) => !q.isBot).length === 1) {
+    finishRound(ctx, r);
+    r = ctx.db.room.id.find(r.id)!;
+  }
   if (rest.length === 0 || rest.every((q) => q.isBot)) {
     // Bots alone can't host: their owner (a human) has left, so close the room.
     for (const b of rest) removePlayer(ctx, b.identity);
@@ -1273,7 +1392,7 @@ function clearRoomJobs(ctx: Ctx, roomId: bigint, includePickups: boolean): void 
 function refreshListing(ctx: Ctx, roomId: bigint): void {
   const r = ctx.db.room.id.find(roomId);
   const old = ctx.db.roomListing.roomId.find(roomId);
-  if (!r || !(r.quick || r.listed)) {
+  if (!r || !(r.quick || r.listed || r.duel)) {
     if (old) ctx.db.roomListing.roomId.delete(roomId);
     return;
   }
@@ -1294,6 +1413,7 @@ function refreshListing(ctx: Ctx, roomId: bigint): void {
     mode: r.mode,
     teams: r.teams,
     rating: ranked.length ? Math.round(ranked.reduce((s, p) => s + p.rating, 0) / ranked.length) : 0,
+    duel: r.duel,
   };
   if (!old) ctx.db.roomListing.insert(row);
   else if ((Object.keys(row) as (keyof typeof row)[]).some((k) => row[k] !== old[k])) ctx.db.roomListing.roomId.update(row);
@@ -1363,12 +1483,13 @@ function toLobby(ctx: Ctx, r: RoomRow): void {
 // ============================================================================
 
 /** Create a room with a unique code, seed its pickups and add the sender as its host. */
-function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: boolean, quick: boolean): RoomRow {
+function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: boolean, quick: boolean, duel = false): RoomRow {
   // Unique 4-letter code from letters without O, I or L.
   let code = '';
   for (let attempt = 0; attempt < 100; attempt++) {
-    code = '';
-    for (let i = 0; i < C.ROOM_CODE_LEN; i++) {
+    const first = ctx.db.region.id.find(0)?.codeFirst || C.ROOM_CODE_LETTERS;
+    code = first[ctx.random.integerInRange(0, first.length - 1)];
+    for (let i = 1; i < C.ROOM_CODE_LEN; i++) {
       code += C.ROOM_CODE_LETTERS[ctx.random.integerInRange(0, C.ROOM_CODE_LETTERS.length - 1)];
     }
     if (!ctx.db.room.code.find(code)) break;
@@ -1392,9 +1513,10 @@ function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: b
     createdAt: ctx.timestamp,
     quick,
     // Short test rounds would otherwise spend all their time under the acid.
-    match: { ...C.DEFAULT_MATCH, suddenDeath: !dev, map: quick ? C.MAP_ROTATE : C.DEFAULT_MATCH.map },
+    match: { ...C.DEFAULT_MATCH, suddenDeath: !dev, map: quick || duel ? C.MAP_ROTATE : C.DEFAULT_MATCH.map },
     mapId: 0,
     listed: false,
+    duel,
   });
   addPlayerToRoom(ctx, r, name, false);
   console.info(`room ${code} created`);
@@ -1447,8 +1569,7 @@ export const createRoom = spacetimedb.reducer(
 export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ctx, { name, dev }) => {
   requireNotBanned(ctx);
   if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
-  const mine = ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender));
-  const myRating = shownRating(mine) || R.RATING_START;
+  const myRating = shownRating(profileFor(ctx, ctx.sender)) || R.RATING_START;
   let best: RoomRow | undefined;
   let bestKey: number[] = [];
   for (const r of ctx.db.room.iter()) {
@@ -1492,16 +1613,67 @@ export const joinRoom = spacetimedb.reducer(
       return;
     }
     if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
+    if (r.duel) {
+      const humans = roomPlayers(ctx, r.id).filter((q) => !q.isBot).length;
+      if (bot ? roomPlayers(ctx, r.id).length >= 2 || humans !== 1 : humans >= 2) throw new SenderError('This duel is full: you can watch it');
+      walkOut(ctx, ctx.sender);
+      if (bot) joinInProgress(ctx, r, name, true);
+      else startDuel(ctx, r, name);
+      return;
+    }
     if (bot ? roomPlayers(ctx, r.id).length >= C.MAX_PLAYERS : !makeRoomForHuman(ctx, r)) throw new SenderError('Room is full');
     walkOut(ctx, ctx.sender);
     joinInProgress(ctx, r, name, bot);
   },
 );
 
+/**
+ * 1v1: take on the waiting player nearest your rating, or open a duel room and play a CPU until
+ * someone arrives.
+ */
+export const duel = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ctx, { name, dev }) => {
+  requireNotBanned(ctx);
+  if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
+  const current = ctx.db.player.identity.find(ctx.sender);
+  const myRating = shownRating(profileFor(ctx, ctx.sender)) || R.RATING_START;
+  let best: RoomRow | undefined;
+  let bestKey: number[] = [];
+  for (const r of ctx.db.room.iter()) {
+    if (!r.duel || r.dev !== dev) continue;
+    const humans = roomPlayers(ctx, r.id).filter((p) => !p.isBot);
+    if (humans.length !== 1 || ownerOf(ctx, humans[0].identity).isEqual(ownerOf(ctx, ctx.sender))) continue;
+    const gap = Math.abs((humans[0].rating || R.RATING_START) - myRating);
+    // Near your rating first, then whoever has waited longest.
+    const key = [gap <= R.MATCH_RANGE ? 1 : 0, -Number(humans[0].joinedAt.microsSinceUnixEpoch / 1000n), -gap];
+    if (!best || outranks(key, bestKey)) {
+      best = r;
+      bestKey = key;
+    }
+  }
+  if (current && !best && ctx.db.room.id.find(current.roomId)?.duel) return; // already waiting
+  walkOut(ctx, ctx.sender);
+  if (best) return startDuel(ctx, best, name);
+  prepareRound(ctx, openRoom(ctx, name, C.MODE_ARMS, dev ? C.DEV_ROUND_SEC : C.DUEL_ROUND_SEC, dev, false, true));
+});
+
+/** The second person arrives: the warm-up CPU goes and a fresh round starts. */
+function startDuel(ctx: Ctx, r: RoomRow, name: string): void {
+  for (const b of roomPlayers(ctx, r.id).filter((p) => p.isBot)) removePlayer(ctx, b.identity);
+  addPlayerToRoom(ctx, r, name, false);
+  prepareRound(ctx, ctx.db.room.id.find(r.id)!);
+}
+
+/** The duel ends as soon as someone reaches the kill target. */
+function checkDuelWin(ctx: Ctx, roomId: bigint): void {
+  const r = ctx.db.room.id.find(roomId);
+  if (!r || !r.duel || r.state !== ROOM_PLAYING) return;
+  if (roomPlayers(ctx, r.id).some((p) => p.kills >= C.duelKills(r.dev))) finishRound(ctx, r);
+}
+
 /** Host only: show this room in the public room list, or take it off. */
 export const setRoomListed = spacetimedb.reducer({ listed: t.bool() }, (ctx, { listed }) => {
   const { r } = requireHost(ctx);
-  if (r.quick) throw new SenderError('Quick Play rooms are always public');
+  if (r.quick || r.duel) throw new SenderError('This room is always public');
   ctx.db.room.id.update({ ...r, listed });
   refreshListing(ctx, r.id);
 });
@@ -1514,7 +1686,7 @@ export const leaveRoom = spacetimedb.reducer((ctx) => {
 export const kickPlayer = spacetimedb.reducer({ target: t.identity() }, (ctx, { target }) => {
   const { r } = requireHost(ctx);
   // Hosts of public rooms are just whoever arrived first.
-  if (r.quick) throw new SenderError('Quick Play rooms have no kicks');
+  if (r.quick || r.duel) throw new SenderError('Public rooms have no kicks');
   if (target.isEqual(ctx.sender)) throw new SenderError("You can't kick yourself");
   const victim = ctx.db.player.identity.find(target);
   if (!victim || victim.roomId !== r.id) throw new SenderError('That player is not in your room');
@@ -1527,7 +1699,7 @@ export const updateRoomSettings = spacetimedb.reducer(
   { mode: t.u8(), roundSec: t.u32(), teams: t.bool(), rules: Rules, match: MatchRules },
   (ctx, { mode, roundSec, teams, rules, match }) => {
     const { r } = requireHost(ctx);
-    if (r.quick) throw new SenderError('Quick Play rooms use the standard rules');
+    if (r.quick || r.duel) throw new SenderError('Public rooms use the standard rules');
     if (inRound(r)) throw new SenderError('Round in progress');
     if (mode > C.MODE_SNIPERS) throw new SenderError('Unknown mode');
     if (!validRoundSec(roundSec, r.dev)) throw new SenderError('Invalid round length');
@@ -1568,7 +1740,7 @@ export const movePlayerTeam = spacetimedb.reducer({ target: t.identity() }, (ctx
 export const backToLobby = spacetimedb.reducer((ctx) => {
   const { r } = requireHost(ctx);
   if (r.state !== ROOM_ENDED) throw new SenderError('The round is not over');
-  if (r.quick) throw new SenderError('Quick Play rooms have no lobby');
+  if (r.quick || r.duel) throw new SenderError('Public rooms have no lobby');
   toLobby(ctx, r);
 });
 
@@ -1621,7 +1793,7 @@ function beginRound(ctx: Ctx, r: RoomRow): void {
   for (const pk of [...ctx.db.pickup.roomId.filter(r.id)]) ctx.db.pickup.id.delete(pk.id);
   for (const m of mapOf(started).pickups) {
     const at = movesAround(m.kind) ? freshSpot(ctx, started, mapOf(started).spots) : m;
-    ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: m.kind, tx: at.tx, ty: at.ty, availableAtMicros: 0n });
+    ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: m.kind, tx: at.tx, ty: at.ty, availableAtMicros: 0n, content: 0 });
   }
 
   // Reset stats and spawn everyone at distinct points. Team match: red starts on the left half
@@ -1681,7 +1853,7 @@ export const choosePrimary = spacetimedb.reducer({ weapon: t.u8() }, (ctx, { wea
 /** One grenade type per life, for the same reason as the gun: pick it while waiting to deploy. */
 export const chooseGrenade = spacetimedb.reducer({ kind: t.u8() }, (ctx, { kind }) => {
   const { p, r } = requireMember(ctx);
-  if (kind >= GRENADES.length) throw new SenderError('Unknown grenade');
+  if (!isCarriedNade(kind)) throw new SenderError('Unknown grenade');
   if (r.state === ROOM_PLAYING && p.alive) throw new SenderError('Pick your grenade while respawning');
   ctx.db.player.identity.update({ ...p, nade: kind });
 });
@@ -1694,7 +1866,7 @@ export const emote = spacetimedb.reducer({ emote: t.u8() }, (ctx, { emote: which
   const { p, r } = requireMember(ctx);
   if (r.state !== ROOM_PLAYING) throw new SenderError('Emotes are for the match');
   if (which >= C.EMOTES.length) throw new SenderError('Unknown emote');
-  const level = C.levelOf(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))?.xp ?? 0);
+  const level = C.levelOf(profileFor(ctx, ctx.sender)?.xp ?? 0);
   if (level < C.STICKER_LEVELS[which]) throw new SenderError(`Reach level ${C.STICKER_LEVELS[which]} to unlock that sticker`);
   const now = nowMicros(ctx);
   const last = ctx.db.emoteLog.identity.find(ctx.sender);
@@ -1735,6 +1907,14 @@ export const devTeleport = spacetimedb.reducer({ x: t.f32(), y: t.f32() }, (ctx,
   if (meta) ctx.db.pmeta.identity.update(resetMotion(meta, x, y, now));
   // A correction makes the owning client snap its local simulation to (cx, cy).
   ctx.db.player.identity.update({ ...p, correction: p.correction + 1, cx: x, cy: y });
+});
+
+/** Test-only: put an airdrop weapon in your hands. Only dev rooms accept it. */
+export const devPower = spacetimedb.reducer({ weapon: t.u8() }, (ctx, { weapon }) => {
+  const { p, r } = requireMember(ctx);
+  if (!r.dev) throw new SenderError('Only dev rooms hand out weapons');
+  if (!p.alive || !isPower(weapon)) throw new SenderError('Not now');
+  ctx.db.player.identity.update({ ...p, power: WEAPONS[weapon].mag, powerWeapon: weapon, weapon, reloadUntilMicros: 0n });
 });
 
 // ============================================================================
@@ -1930,7 +2110,7 @@ export const sync = spacetimedb.reducer(
 
     // ---- 6. Actions: weapon switch, reload, shots, melee, throw ----
     if (p.alive) {
-      const allowed = allowedWeapons(r.mode, p.primary, p.power);
+      const allowed = allowedWeapons(r.mode, p.primary, p.power, p.powerWeapon);
       if (a.weapon !== p.weapon && allowed.includes(a.weapon)) {
         p.weapon = a.weapon;
         p.reloadUntilMicros = 0n; // switching cancels a reload
@@ -1951,6 +2131,7 @@ export const sync = spacetimedb.reducer(
       checkImpacts(ctx, r, p.identity, start, pos, moved.t0, moved.t1);
       checkFlags(ctx, r, p.identity, start, pos);
     }
+    checkDuelWin(ctx, r.id);
   },
 );
 
@@ -1961,14 +2142,14 @@ export const sync = spacetimedb.reducer(
  */
 function checkImpacts(ctx: Ctx, r: RoomRow, identity: Identity, from: Point, to: Point, t0: number, t1: number): void {
   for (const g of [...ctx.db.grenade.roomId.filter(r.id)]) {
-    if (g.kind !== NADE_IMPACT) continue;
+    if (!burstsOnContact(g.kind)) continue;
     const p = ctx.db.player.identity.find(identity);
     if (!p || !p.alive || isProtected(p, nowMicros(ctx))) return;
     const thrown = Number(g.thrownMicros) / 1000;
     if (g.owner.isEqual(identity) && t1 - thrown < C.IMPACT_ARM_MS) continue;
     const owner = ctx.db.player.identity.find(g.owner);
     if (owner && !canHurt(r, owner, p)) continue;
-    const hit = bodyContact(mapOf(r), g, fuseTicks(g.fuseMs), from, to, t0 - thrown, t1 - thrown);
+    const hit = bodyContact(mapOf(r), { ...g, drag: flightDrag(g.kind) }, fuseTicks(g.fuseMs), from, to, t0 - thrown, t1 - thrown);
     if (!hit) continue;
     for (const job of [...ctx.db.detonateJob.grenadeId.filter(g.id)]) ctx.db.detonateJob.scheduledId.delete(job.scheduledId);
     ctx.db.grenade.id.delete(g.id);
@@ -2035,7 +2216,7 @@ function finishReload(p: PlayerRow): void {
 }
 
 function startReload(p: PlayerRow, now: bigint): void {
-  if (!isGun(p.weapon) || p.weapon === W_RAIL || p.reloadUntilMicros > 0n) return;
+  if (!isGun(p.weapon) || isPower(p.weapon) || p.reloadUntilMicros > 0n) return;
   const w = WEAPONS[p.weapon];
   if (p.weapon === W_PISTOL) {
     if (p.pistolMag >= w.mag) return;
@@ -2072,19 +2253,21 @@ function collectPickups(ctx: Ctx, r: RoomRow, p: PlayerRow, pos: { x: number; y:
       if (p.shield >= C.SHIELD_MAX) continue;
       p.shield = C.SHIELD_MAX;
     } else if (pk.kind === PICKUP_DROP) {
-      if (p.power >= C.RAIL_SHOTS) continue;
-      // A one-off: the crate is gone and the railgun goes straight into the player's hands.
-      p.power = C.RAIL_SHOTS;
-      p.weapon = W_RAIL;
+      if (p.power > 0) continue;
+      // A one-off: the crate is gone and its weapon goes straight into the player's hands.
+      const weapon = isPower(pk.content) ? pk.content : W_RAIL;
+      p.power = WEAPONS[weapon].mag;
+      p.powerWeapon = weapon;
+      p.weapon = weapon;
       p.reloadUntilMicros = 0n;
       ctx.db.pickup.id.delete(pk.id);
-      ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id });
+      ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id, content: weapon });
       continue;
     }
     const at = now + secToMicros(pk.kind === PICKUP_SHIELD ? C.SHIELD_RESPAWN_SEC : C.PICKUP_RESPAWN_SEC);
     ctx.db.pickup.id.update({ ...pk, availableAtMicros: at });
     ctx.db.pickupJob.insert({ scheduledId: 0n, scheduledAt: atMicros(at), pickupId: pk.id, roomId: r.id });
-    ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id });
+    ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id, content: 0 });
   }
 }
 
@@ -2116,19 +2299,19 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
   // One packet covers up to 50 ms: a shot fired just before a swap carries the gun held when the
   // packet began, not the one it ends on.
   const held = wid === p.weapon || wid === heldBefore;
-  if (!isGun(wid) || !held || !allowedWeapons(r.mode, p.primary, p.power).includes(wid)) return rejected(ctx, r, 'shot: weapon not equipped');
+  if (!isGun(wid) || !held || !allowedWeapons(r.mode, p.primary, p.power, p.powerWeapon).includes(wid)) return rejected(ctx, r, 'shot: weapon not equipped');
   if (p.reloadUntilMicros > 0n) return rejected(ctx, r, 'shot: reloading');
   const w = WEAPONS[wid];
   if (!fireRateOk(meta.lastFire[wid] ?? 0n, now, w.rate)) return rejected(ctx, r, 'shot: too fast');
-  const magLeft = wid === W_RAIL ? p.power : wid === W_PISTOL ? p.pistolMag : p.mag;
-  if (magLeft <= 0 && (wid === W_RAIL || !r.rules.infiniteAmmo)) return rejected(ctx, r, 'shot: empty');
+  const magLeft = isPower(wid) ? p.power : wid === W_PISTOL ? p.pistolMag : p.mag;
+  if (magLeft <= 0 && (isPower(wid) || !r.rules.infiniteAmmo)) return rejected(ctx, r, 'shot: empty');
   // The shot may have been fired before this sync's movement (e.g. shotgun recoil moved the
   // shooter since), so the origin may be near the current OR the previous accepted position.
   if (!shotOriginOk(pos, shot.ox, shot.oy) && !shotOriginOk({ x: meta.prevX, y: meta.prevY }, shot.ox, shot.oy)) return rejected(ctx, r, `shot: origin (${shot.ox.toFixed(0)},${shot.oy.toFixed(0)}) far from (${pos.x.toFixed(0)},${pos.y.toFixed(0)})`);
 
   // Accepted: spend ammo and advance the fire-rate token bucket. Infinite ammo never covers the
   // railgun: its three shots are the whole point of the crate.
-  if (wid === W_RAIL) p.power -= 1;
+  if (isPower(wid)) p.power -= 1;
   else if (!r.rules.infiniteAmmo) {
     if (wid === W_PISTOL) p.pistolMag -= 1;
     else p.mag -= 1;
@@ -2138,6 +2321,11 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
   const advanced = (meta.lastFire[wid] ?? 0n) + minGap;
   meta.lastFire[wid] = advanced > floor ? advanced : floor;
   p.spawnProtectUntilMicros = 0n; // firing ends spawn protection
+  if (wid === W_ROCKET) {
+    launchRocket(ctx, r, p, shot, now);
+    if (p.power <= 0) p.weapon = defaultWeapon(r.mode, p.primary);
+    return;
+  }
 
   const nowMs_ = Number(now) / 1000;
   const seen = new Set<string>();
@@ -2172,7 +2360,19 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
     if (res.killed) creditKill(p, res);
   }
   ctx.db.shotEv.insert({ roomId: r.id, shooter: p.identity, weapon: wid, x0: shot.ox, y0: shot.oy, ends: shot.ends.slice(0, MAX_TRACER_FLOATS) });
-  if (wid === W_RAIL && p.power <= 0) p.weapon = defaultWeapon(r.mode, p.primary);
+  if (isPower(wid) && p.power <= 0) p.weapon = defaultWeapon(r.mode, p.primary);
+}
+
+/** A rocket flies straight on and bursts on the first wall (its fuse) or body (checkImpacts). */
+function launchRocket(ctx: Ctx, r: RoomRow, p: PlayerRow, shot: ShotRow, now: bigint): void {
+  const x0 = Math.fround(shot.ox);
+  const y0 = Math.fround(shot.oy);
+  const vx0 = Math.fround(Math.cos(shot.angle) * C.ROCKET_SPEED);
+  const vy0 = Math.fround(Math.sin(shot.angle) * C.ROCKET_SPEED);
+  const fuseMs = ticksToFuseMs(firstTouchTick(mapOf(r), x0, y0, vx0, vy0, fuseTicks(C.ROCKET_MAX_MS), true, flightDrag(NADE_ROCKET)));
+  const g = ctx.db.grenade.insert({ id: 0n, roomId: r.id, owner: p.identity, x0, y0, vx0, vy0, thrownMicros: now, fuseMs, zeroG: true, kind: NADE_ROCKET });
+  ctx.db.detonateJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + BigInt(fuseMs) * 1000n), grenadeId: g.id, roomId: r.id });
+  ctx.db.shotEv.insert({ roomId: r.id, shooter: p.identity, weapon: W_ROCKET, x0, y0, ends: [] });
 }
 
 /** Melee: the server finds targets itself. */
@@ -2259,7 +2459,6 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
   const humans = everyone.filter((p) => !p.isBot && p.connected && p.lifeId > 0);
   if (humans.length === 0) return;
   const contested = humans.length >= 2;
-  const season = C.seasonOf(nowMs(ctx));
   const top = [...everyone].sort(byStanding)[0];
   const teamScore = (team: number) => everyone.filter((p) => p.team === team).reduce((n, p) => n + p.score, 0);
   const flags = [...ctx.db.flag.roomId.filter(r.id)];
@@ -2270,47 +2469,103 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
   const winningTeam = red === blue ? C.TEAM_NONE : red > blue ? C.TEAM_RED : C.TEAM_BLUE;
   const ratingChanges = roundRatings(ctx, r, humans, winningTeam);
 
+  const remote = isMatchServer(ctx);
   for (const p of humans) {
     const won = r.teams ? p.team === winningTeam : p.identity.isEqual(top.identity);
-    const owner = ownerOf(ctx, p.identity);
-    const gain = C.roundXp(p.kills, won) + advanceChallenges(ctx, owner, { kills: p.kills, deaths: p.deaths, score: p.score, won });
-    const old = ctx.db.profile.identity.find(owner);
-    const base = old ?? newProfile(ctx, owner, p.name);
-    const change = ratingChanges.get(owner.toHexString());
-    ratingChanges.delete(owner.toHexString());
-    const rating = change === undefined ? base.rating : R.applyChange(base.rating, change);
-    const next: ProfileRow = {
-      ...base,
-      name: p.name,
-      xp: base.xp + gain,
-      kills: base.kills + p.kills,
-      deaths: base.deaths + p.deaths,
-      wins: base.wins + (won ? 1 : 0),
-      rounds: base.rounds + 1,
-      bestKills: Math.max(base.bestKills, p.kills),
-      season,
-      seasonScore: (base.season === season ? base.seasonScore : 0) + (contested ? gain : 0),
-      lastPlayed: ctx.timestamp,
-      rating,
-      ratedRounds: base.ratedRounds + (change === undefined ? 0 : 1),
-      peakRating: Math.max(base.peakRating, rating),
-    };
-    if (old) ctx.db.profile.identity.update(next);
-    else ctx.db.profile.insert(next);
-    if (contested) postToBoard(ctx, next);
-    if (change !== undefined) {
-      postRating(ctx, next);
+    const key = ownerOf(ctx, p.identity).toHexString();
+    const change = ratingChanges.get(key);
+    ratingChanges.delete(key);
+    const result: RoundResult = { name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, won, contested, change };
+    const shown = remote ? reportRound(ctx, p.identity, result) : creditRound(ctx, ownerOf(ctx, p.identity), result);
+    if (change !== undefined && shown !== null) {
       const row = ctx.db.player.identity.find(p.identity);
-      if (row) ctx.db.player.identity.update({ ...row, rating: shownRating(next) });
+      if (row) ctx.db.player.identity.update({ ...row, rating: shown });
     }
   }
+}
+
+interface RoundResult {
+  name: string;
+  kills: number;
+  deaths: number;
+  score: number;
+  won: boolean;
+  /** Another person was in the round, so it counts for the season board. */
+  contested: boolean;
+  /** Rating change, if the round was rated for this player. */
+  change: number | undefined;
+}
+
+/** Add one finished round to a profile. Returns the rating others now see. */
+function creditRound(ctx: Ctx, owner: Identity, res: RoundResult): number {
+  const season = C.seasonOf(nowMs(ctx));
+  const gain = C.roundXp(res.kills, res.won) + advanceChallenges(ctx, owner, { kills: res.kills, deaths: res.deaths, score: res.score, won: res.won });
+  const old = ctx.db.profile.identity.find(owner);
+  const base = rollSeason(ctx, old ?? newProfile(ctx, owner, res.name));
+  const rating = res.change === undefined ? base.rating : R.applyChange(base.rating, res.change);
+  const next: ProfileRow = withPeak({
+    ...base,
+    name: res.name,
+    xp: base.xp + gain,
+    kills: base.kills + res.kills,
+    deaths: base.deaths + res.deaths,
+    wins: base.wins + (res.won ? 1 : 0),
+    rounds: base.rounds + 1,
+    bestKills: Math.max(base.bestKills, res.kills),
+    season,
+    seasonScore: (base.season === season ? base.seasonScore : 0) + (res.contested ? gain : 0),
+    lastPlayed: ctx.timestamp,
+    rating,
+    ratedRounds: base.ratedRounds + (res.change === undefined ? 0 : 1),
+  });
+  if (old) ctx.db.profile.identity.update(next);
+  else ctx.db.profile.insert(next);
+  if (res.contested) postToBoard(ctx, next);
+  if (res.change !== undefined) postRating(ctx, next);
+  return shownRating(next);
 }
 
 function newProfile(ctx: Ctx, owner: Identity, name: string): ProfileRow {
   return {
     identity: owner, name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season: C.seasonOf(nowMs(ctx)), seasonScore: 0,
     lastPlayed: ctx.timestamp, rating: R.RATING_START, ratedRounds: 0, peakRating: R.RATING_START, abandons: 0,
+    look: 0, rankSeason: C.seasonOf(nowMs(ctx)), seasonPeak: 0,
   };
+}
+
+/** What unlocks care about: the profile plus the best season medal. */
+function recordOf(ctx: Ctx, pf: ProfileRow): Record_ {
+  let bestMedal = -1;
+  for (const tr of ctx.db.trophy.owner.filter(pf.identity)) bestMedal = Math.max(bestMedal, tr.tier);
+  return { xp: pf.xp, wins: pf.wins, kills: pf.kills, peakRating: pf.peakRating, ratedRounds: pf.ratedRounds, bestMedal };
+}
+
+function lookOf(ctx: Ctx, identity: Identity): number {
+  const g = isMatchServer(ctx) ? ctx.db.guest.identity.find(identity) : null;
+  if (g) return g.look;
+  const pf = ctx.db.profile.identity.find(ownerOf(ctx, identity));
+  return pf ? allowedLook(pf.look, recordOf(ctx, pf)) : 0;
+}
+
+/**
+ * A new month is a new ranked season: the last one's best rank becomes a medal, and the rating
+ * eases halfway back to the start so everyone has a climb ahead of them.
+ */
+function rollSeason(ctx: Ctx, pf: ProfileRow): ProfileRow {
+  const season = C.seasonOf(nowMs(ctx));
+  if (pf.rankSeason === season) return pf;
+  const placed = R.placed(pf.ratedRounds);
+  if (pf.rankSeason === 0) return { ...pf, rankSeason: season, seasonPeak: placed ? pf.rating : 0 };
+  if (placed && pf.seasonPeak > 0) {
+    ctx.db.trophy.insert({ id: 0n, owner: pf.identity, season: pf.rankSeason, tier: R.TIERS.indexOf(R.tierOf(pf.seasonPeak)), rating: Math.round(pf.seasonPeak) });
+  }
+  const rating = placed ? seasonReset(pf.rating, R.RATING_START) : pf.rating;
+  return { ...pf, rankSeason: season, rating, seasonPeak: placed ? rating : 0 };
+}
+
+/** The season's high mark, counted once placed. */
+function withPeak(pf: ProfileRow): ProfileRow {
+  return R.placed(pf.ratedRounds) ? { ...pf, seasonPeak: Math.max(pf.seasonPeak, pf.rating), peakRating: Math.max(pf.peakRating, pf.rating) } : pf;
 }
 
 /**
@@ -2327,16 +2582,26 @@ function penalizeLeaver(ctx: Ctx, identity: Identity): void {
   const from = joined > r.startedAtMicros ? joined : r.startedAtMicros;
   if (now - from < secToMicros(R.LEAVE_GRACE_SEC)) return;
   const owner = ownerOf(ctx, identity);
-  const ratingOf = (q: PlayerRow) => ctx.db.profile.identity.find(ownerOf(ctx, q.identity))?.rating ?? R.RATING_START;
+  const ratingOf = (q: PlayerRow) => profileFor(ctx, q.identity)?.rating ?? R.RATING_START;
   const opponents = roomPlayers(ctx, r.id)
     .filter((q) => !q.isBot && q.connected && !ownerOf(ctx, q.identity).isEqual(owner))
     .filter((q) => !r.teams || q.team !== p.team)
     .map(ratingOf);
   if (opponents.length === 0) return;
+  if (isMatchServer(ctx)) {
+    const me = profileFor(ctx, identity);
+    if (me) reportLeave(ctx, identity, p.name, R.leaverChange(me, opponents));
+    return;
+  }
+  const base = ctx.db.profile.identity.find(owner) ?? newProfile(ctx, owner, p.name);
+  creditLeave(ctx, owner, p.name, R.leaverChange(base, opponents));
+}
+
+function creditLeave(ctx: Ctx, owner: Identity, name: string, change: number): void {
   const old = ctx.db.profile.identity.find(owner);
-  const base = old ?? newProfile(ctx, owner, p.name);
-  const rating = R.applyChange(base.rating, R.leaverChange(base, opponents));
-  const next: ProfileRow = { ...base, rating, ratedRounds: base.ratedRounds + 1, abandons: base.abandons + 1, lastPlayed: ctx.timestamp };
+  const base = rollSeason(ctx, old ?? newProfile(ctx, owner, name));
+  const rating = R.applyChange(base.rating, change);
+  const next = withPeak({ ...base, rating, ratedRounds: base.ratedRounds + 1, abandons: base.abandons + 1, lastPlayed: ctx.timestamp });
   if (old) ctx.db.profile.identity.update(next);
   else ctx.db.profile.insert(next);
   postRating(ctx, next);
@@ -2372,7 +2637,7 @@ function roundRatings(ctx: Ctx, r: RoomRow, humans: PlayerRow[], winningTeam: nu
   if (rated.length < 2) return out;
   if (r.teams && new Set(rated.map((p) => p.team)).size !== 2) return out;
   const current = rated.map((p) => {
-    const pf = ctx.db.profile.identity.find(ownerOf(ctx, p.identity));
+    const pf = profileFor(ctx, p.identity);
     return { rating: pf?.rating ?? R.RATING_START, ratedRounds: pf?.ratedRounds ?? 0 };
   });
   let changes: number[];
@@ -2389,7 +2654,8 @@ function roundRatings(ctx: Ctx, r: RoomRow, humans: PlayerRow[], winningTeam: nu
 /** Keep the rating board to the highest ratings among placed players. */
 function postRating(ctx: Ctx, pr: ProfileRow): void {
   if (!R.placed(pr.ratedRounds)) return;
-  const entry = { identity: pr.identity, name: pr.name, rating: Math.round(pr.rating), ratedRounds: pr.ratedRounds };
+  for (const row of [...ctx.db.ratingBoard.iter()]) if (row.season !== pr.rankSeason) ctx.db.ratingBoard.identity.delete(row.identity);
+  const entry = { identity: pr.identity, name: pr.name, rating: Math.round(pr.rating), ratedRounds: pr.ratedRounds, season: pr.rankSeason };
   if (ctx.db.ratingBoard.identity.find(pr.identity)) ctx.db.ratingBoard.identity.update(entry);
   else ctx.db.ratingBoard.insert(entry);
   const rows = [...ctx.db.ratingBoard.iter()].sort((a, b) => b.rating - a.rating);
@@ -2447,6 +2713,9 @@ export const registerTransfer = spacetimedb.reducer({ key: t.string() }, (ctx, {
       ratedRounds: mine?.ratedRounds ?? 0,
       peakRating: mine?.peakRating ?? R.RATING_START,
       abandons: mine?.abandons ?? 0,
+      look: mine?.look ?? 0,
+      rankSeason: mine?.rankSeason ?? 0,
+      seasonPeak: mine?.seasonPeak ?? 0,
     };
     if (mine) ctx.db.profile.identity.update(merged);
     else ctx.db.profile.insert(merged);
@@ -2502,7 +2771,7 @@ export const returnToLobby = spacetimedb.reducer({ onSchedule: lobbyJob }, { job
   if (!ctx.senderAuth.isInternal) throw new SenderError('Scheduler only');
   const r = ctx.db.room.id.find(job.roomId);
   if (!r || r.roundNo !== job.roundNo || r.state !== ROOM_ENDED) return;
-  if (r.quick) prepareRound(ctx, r);
+  if (r.quick || r.duel) prepareRound(ctx, r);
   else toLobby(ctx, r);
 });
 
@@ -2515,9 +2784,11 @@ export const airdrop = spacetimedb.reducer({ onSchedule: airdropJob }, { job: ai
   if (![...ctx.db.pickup.roomId.filter(r.id)].some((pk) => pk.kind === PICKUP_DROP)) {
     const spot = freshSpot(ctx, r, mapOf(r).drops);
     const landAt = now + secToMicros(C.AIRDROP_FALL_SEC);
-    const pk = ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: PICKUP_DROP, tx: spot.tx, ty: spot.ty, availableAtMicros: landAt });
+    const options = powerOptions(r.mode);
+    const content = options[ctx.random.integerInRange(0, options.length - 1)];
+    const pk = ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: PICKUP_DROP, tx: spot.tx, ty: spot.ty, availableAtMicros: landAt, content });
     ctx.db.pickupJob.insert({ scheduledId: 0n, scheduledAt: atMicros(landAt), pickupId: pk.id, roomId: r.id });
-    ctx.db.noticeEv.insert({ roomId: r.id, kind: C.NOTICE_AIRDROP, x: spot.tx * C.TILE, y: spot.ty * C.TILE });
+    ctx.db.noticeEv.insert({ roomId: r.id, kind: content === W_ROCKET ? C.NOTICE_AIRDROP_ROCKET : C.NOTICE_AIRDROP, x: spot.tx * C.TILE, y: spot.ty * C.TILE });
   }
   ctx.db.airdropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + secToMicros(C.AIRDROP_EVERY_SEC)), roomId: r.id, roundNo: r.roundNo });
 });
@@ -2576,10 +2847,56 @@ export const detonate = spacetimedb.reducer({ onSchedule: detonateJob }, { job: 
   ctx.db.grenade.id.delete(g.id);
   const r = ctx.db.room.id.find(g.roomId);
   if (!r || r.state !== ROOM_PLAYING) return;
-  // Re-run the exact client simulation on the stored f32 start values to find the blast point.
-  const end = simulateGrenade(mapOf(r), g.x0, g.y0, g.vx0, g.vy0, fuseTicks(g.fuseMs), { x: 0, y: 0, vx: 0, vy: 0 }, g.zeroG);
-  explode(ctx, r, g, Math.min(Math.max(end.x, 0), MAP_W), Math.min(Math.max(end.y, 0), MAP_H));
+  // A body it passed before reaching the wall, which that player's own packets did not report in time.
+  const met = burstsOnContact(g.kind) ? firstBodyMet(ctx, r, g) : null;
+  if (met) explode(ctx, r, g, met.x, met.y, met.identity);
+  else {
+    // Re-run the exact client simulation on the stored f32 start values to find the blast point.
+    const end = simulateGrenade(mapOf(r), g.x0, g.y0, g.vx0, g.vy0, fuseTicks(g.fuseMs), { x: 0, y: 0, vx: 0, vy: 0 }, g.zeroG, flightDrag(g.kind));
+    explode(ctx, r, g, Math.min(Math.max(end.x, 0), MAP_W), Math.min(Math.max(end.y, 0), MAP_H));
+  }
+  checkDuelWin(ctx, r.id);
 });
+
+/** Where a player's feet were at `tMs` (sender's timeline), from their recent positions. */
+function feetAt(meta: MetaRow | undefined, ps: PStateRow, tMs: number): Point {
+  const T = meta?.histT ?? [];
+  if (!meta || T.length === 0 || tMs >= T[T.length - 1]) return { x: ps.x, y: ps.y };
+  if (tMs <= T[0]) return { x: meta.histX[0], y: meta.histY[0] };
+  for (let i = 0; i + 1 < T.length; i++) {
+    if (T[i] <= tMs && tMs <= T[i + 1] && T[i + 1] > T[i]) {
+      const f = (tMs - T[i]) / (T[i + 1] - T[i]);
+      return { x: meta.histX[i] + (meta.histX[i + 1] - meta.histX[i]) * f, y: meta.histY[i] + (meta.histY[i + 1] - meta.histY[i]) * f };
+    }
+  }
+  return { x: ps.x, y: ps.y };
+}
+
+/** Follow a contact grenade's flight and find the first body it touched, if any. */
+function firstBodyMet(ctx: Ctx, r: RoomRow, g: GrenadeRow): { x: number; y: number; identity: Identity } | null {
+  const now = nowMicros(ctx);
+  const owner = ctx.db.player.identity.find(g.owner);
+  const bodies = roomPlayers(ctx, r.id)
+    .filter((p) => p.alive && !isProtected(p, now) && (!owner || canHurt(r, owner, p)))
+    .map((p) => ({ p, ps: ctx.db.pstate.identity.find(p.identity), meta: ctx.db.pmeta.identity.find(p.identity) ?? undefined }))
+    .filter((b): b is { p: PlayerRow; ps: PStateRow; meta: MetaRow | undefined } => !!b.ps);
+  if (bodies.length === 0) return null;
+  const thrown = Number(g.thrownMicros) / 1000;
+  const reachX = C.PLAYER_W / 2 + C.GRENADE_RADIUS + C.IMPACT_HIT_PAD;
+  const pad = C.GRENADE_RADIUS + C.IMPACT_HIT_PAD;
+  const flight = { x: g.x0, y: g.y0, vx: g.vx0, vy: g.vy0 };
+  const ticks = fuseTicks(g.fuseMs);
+  for (let i = 1; i <= ticks; i++) {
+    stepGrenade(mapOf(r), flight, g.zeroG, flightDrag(g.kind));
+    const tMs = thrown + (i * 1000) / C.GRENADE_TICK_HZ;
+    for (const b of bodies) {
+      if (b.p.identity.isEqual(g.owner) && tMs - thrown < C.IMPACT_ARM_MS) continue;
+      const at = feetAt(b.meta, b.ps, tMs);
+      if (Math.abs(flight.x - at.x) < reachX && flight.y > at.y - C.PLAYER_H - pad && flight.y < at.y + pad) return { x: flight.x, y: flight.y, identity: b.p.identity };
+    }
+  }
+  return null;
+}
 
 /** An EMP knocks out every jetpack it can reach, the thrower's too, and hurts nobody. */
 function empBlast(ctx: Ctx, r: RoomRow, owner: PlayerRow | null, bx: number, by: number): void {
@@ -2603,7 +2920,7 @@ function explode(ctx: Ctx, r: RoomRow, g: GrenadeRow, bx: number, by: number, st
   if (g.kind === NADE_EMP) return empBlast(ctx, r, owner, bx, by);
 
   const fmul = frenzyMul(r, now);
-  const cause = g.kind === NADE_IMPACT ? C.CAUSE_IMPACT : W_FRAG;
+  const cause = g.kind === NADE_IMPACT ? C.CAUSE_IMPACT : g.kind === NADE_ROCKET ? C.CAUSE_ROCKET : W_FRAG;
   // Everyone near the blast may be thrown by it, whether or not it can hurt them.
   for (const target of roomPlayers(ctx, r.id)) {
     const c = target.alive ? centreOf(ctx, target.identity) : null;
@@ -2621,8 +2938,10 @@ function explode(ctx: Ctx, r: RoomRow, g: GrenadeRow, bx: number, by: number, st
     const direct = !!struck && target.identity.isEqual(struck);
     const d = direct ? 0 : Math.hypot(c.x - bx, c.y - by);
     if (d >= def.radius || (!direct && !lineOfSight(mapOf(r), bx, by, c.x, c.y))) continue;
-    // The cap holds through Frenzy: a grenade never one-shots a full-health pilot.
-    const dmg = Math.min(def.maxDamage, grenadeDamage(def.maxDamage, def.radius, d) * fmul);
+    // The cap holds through Frenzy: a grenade never one-shots a full-health pilot. A rocket to
+    // the body is the one blast that can.
+    let dmg = direct && g.kind === NADE_ROCKET ? C.ROCKET_DIRECT_DAMAGE : Math.min(def.maxDamage, grenadeDamage(def.maxDamage, def.radius, d) * fmul);
+    if (g.kind === NADE_ROCKET && target.identity.isEqual(g.owner)) dmg *= C.ROCKET_SELF_MUL;
     if (!owner) {
       // The thrower left the room: the blast still hurts, but nobody gets credit.
       const victim = { ...target };
@@ -2675,10 +2994,31 @@ export const quickChat = spacetimedb.reducer({ line: t.u8() }, (ctx, { line }) =
   ctx.db.chatEv.insert({ roomId: r.id, identity: p.identity, line, team: r.teams ? p.team : C.TEAM_NONE });
 });
 
+/** Wear these pieces (each must be unlocked). The room sees the change at once. */
+export const setLook = spacetimedb.reducer({ look: t.u32() }, (ctx, { look }) => {
+  const owner = ownerOf(ctx, ctx.sender);
+  const pf = ctx.db.profile.identity.find(owner);
+  if (!pf) throw new SenderError('Finish a round first: there is nothing to wear yet');
+  if (allowedLook(look, recordOf(ctx, pf)) !== look) throw new SenderError('That piece is still locked');
+  if (pf.look !== look) ctx.db.profile.identity.update({ ...pf, look });
+  const p = ctx.db.player.identity.find(ctx.sender);
+  if (p && p.look !== look) ctx.db.player.identity.update({ ...p, look });
+});
+
+/** Called on connecting: settles a ranked season that ended while this player was away. */
+export const checkSeason = spacetimedb.reducer({}, (ctx) => {
+  const pf = ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender));
+  if (!pf) return;
+  const next = rollSeason(ctx, pf);
+  if (next === pf) return;
+  ctx.db.profile.identity.update(next);
+  postRating(ctx, next);
+});
+
 export const setTrail = spacetimedb.reducer({ trail: t.u8() }, (ctx, { trail }) => {
   const want = C.TRAILS[trail];
   if (!want) throw new SenderError('Unknown trail');
-  const level = C.levelOf(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))?.xp ?? 0);
+  const level = C.levelOf(profileFor(ctx, ctx.sender)?.xp ?? 0);
   if (level < want.level) throw new SenderError(`Reach level ${want.level} to unlock the ${want.name} trail`);
   const p = ctx.db.player.identity.find(ctx.sender);
   if (p && p.trail !== trail) ctx.db.player.identity.update({ ...p, trail });
@@ -2774,6 +3114,8 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
       ratedRounds: rated.ratedRounds,
       peakRating: Math.max(theirs.peakRating, mine.peakRating),
       abandons: rated.abandons,
+      rankSeason: rated.rankSeason,
+      seasonPeak: rated.seasonPeak,
       xp: theirs.xp + mine.xp,
       kills: theirs.kills + mine.kills,
       deaths: theirs.deaths + mine.deaths,
@@ -2791,6 +3133,7 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
     postRating(ctx, merged);
   }
   for (const f of [...ctx.db.friend.owner.filter(ctx.sender)]) ctx.db.friend.id.update({ ...f, owner });
+  for (const tr of [...ctx.db.trophy.owner.filter(ctx.sender)]) ctx.db.trophy.id.update({ ...tr, owner });
   ctx.db.challenge.owner.delete(ctx.sender);
   ctx.db.linkCode.owner.delete(ctx.sender);
   // Devices that were linked to this one follow it.
@@ -2802,6 +3145,200 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
 /** Stop playing with another device's progress; this device starts fresh. */
 export const unlinkDevice = spacetimedb.reducer({}, (ctx) => {
   ctx.db.accountLink.identity.delete(ctx.sender);
+});
+
+// ============================================================================
+// Regions
+// ============================================================================
+// Players everywhere keep one progress, on the home server. Other servers (match servers, nearer
+// to some players) only host rounds. A player brings a pass, signed by the home server, saying
+// who they are there and what they have earned; the match server reports each finished round
+// home, where it counts like any other. With no region row a server is simply home to itself.
+
+const PASS_SEC = 15 * 60;
+
+function isMatchServer(ctx: Ctx): boolean {
+  return ctx.db.region.id.find(0)?.role === 'match';
+}
+
+/** The progress that counts for this player here: their own profile, or what their pass said. */
+function profileFor(ctx: Ctx, identity: Identity): ProfileRow | null {
+  if (!isMatchServer(ctx)) return ctx.db.profile.identity.find(ownerOf(ctx, identity)) ?? null;
+  const g = ctx.db.guest.identity.find(identity);
+  if (!g) return null;
+  return { ...newProfile(ctx, identity, g.name), xp: g.xp, wins: g.wins, kills: g.kills, rating: g.rating, ratedRounds: g.ratedRounds, peakRating: g.peakRating, look: g.look };
+}
+
+function queueOutbox(ctx: Ctx, row: Omit<Infer<typeof outbox.rowType>, 'id'>): void {
+  ctx.db.outbox.insert({ ...row, id: 0n });
+}
+
+/** Match server: send a finished round home. Returns the rating the room should now show. */
+function reportRound(ctx: Ctx, identity: Identity, res: RoundResult): number | null {
+  const g = ctx.db.guest.identity.find(identity);
+  if (!g) return null;
+  queueOutbox(ctx, { owner: g.owner, name: res.name, kills: res.kills, deaths: res.deaths, score: res.score, won: res.won, contested: res.contested, rated: res.change !== undefined, change: res.change ?? 0, abandon: false });
+  if (res.change === undefined) return null;
+  const next = { ...g, rating: R.applyChange(g.rating, res.change), ratedRounds: g.ratedRounds + 1 };
+  next.peakRating = R.placed(next.ratedRounds) ? Math.max(next.peakRating, next.rating) : next.peakRating;
+  ctx.db.guest.identity.update(next);
+  return R.placed(next.ratedRounds) ? Math.round(next.rating) : 0;
+}
+
+function reportLeave(ctx: Ctx, identity: Identity, name: string, change: number): void {
+  const g = ctx.db.guest.identity.find(identity);
+  if (!g) return;
+  queueOutbox(ctx, { owner: g.owner, name, kills: 0, deaths: 0, score: 0, won: false, contested: true, rated: true, change, abandon: true });
+  ctx.db.guest.identity.update({ ...g, rating: R.applyChange(g.rating, change), ratedRounds: g.ratedRounds + 1 });
+}
+
+/** Home: a pass for the identity this player has on a match server. */
+export const requestPass = spacetimedb.reducer({ remote: t.string() }, (ctx, { remote }) => {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role === 'match' || !reg.secret) throw new SenderError('This server does not hand out passes');
+  if (!/^[0-9a-f]{64}$/.test(remote)) throw new SenderError('Invalid identity');
+  if (!cooldownOk(ctx, 'linkMicros', 1)) throw new SenderError('Slow down: try again in a moment');
+  const owner = ownerOf(ctx, ctx.sender);
+  const pf = ctx.db.profile.identity.find(owner);
+  const payload = JSON.stringify({
+    o: owner.toHexString(), r: remote, n: pf?.name ?? '', x: pf?.xp ?? 0, w: pf?.wins ?? 0, k: pf?.kills ?? 0,
+    t: pf?.rating ?? R.RATING_START, q: pf?.ratedRounds ?? 0, p: pf?.peakRating ?? R.RATING_START,
+    l: pf ? allowedLook(pf.look, recordOf(ctx, pf)) : 0, e: nowMs(ctx) + PASS_SEC * 1000,
+  });
+  ctx.db.passEv.insert({ to: ctx.sender, pass: `${payload}|${hmacSha256(reg.secret, payload)}` });
+});
+
+/** Match server: show the pass from home. Rounds played here then count there. */
+export const usePass = spacetimedb.reducer({ pass: t.string() }, (ctx, { pass }) => {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role !== 'match') throw new SenderError('This server keeps its own progress');
+  const cut = pass.lastIndexOf('|');
+  const payload = pass.slice(0, cut);
+  if (cut < 0 || pass.length > 2000 || !sameHex(hmacSha256(reg.secret, payload), pass.slice(cut + 1))) throw new SenderError('That pass is not valid');
+  const v = JSON.parse(payload) as { o: string; r: string; n: string; x: number; w: number; k: number; t: number; q: number; p: number; l: number; e: number };
+  if (v.r !== ctx.sender.toHexString()) throw new SenderError('That pass belongs to someone else');
+  if (v.e < nowMs(ctx)) throw new SenderError('That pass has expired');
+  const row = { identity: ctx.sender, owner: v.o, name: v.n, xp: v.x, wins: v.w, kills: v.k, rating: v.t, ratedRounds: v.q, peakRating: v.p, look: v.l };
+  if (ctx.db.guest.identity.find(ctx.sender)) ctx.db.guest.identity.update(row);
+  else ctx.db.guest.insert(row);
+  const p = ctx.db.player.identity.find(ctx.sender);
+  if (p) {
+    const pf = profileFor(ctx, ctx.sender);
+    ctx.db.player.identity.update({ ...p, look: v.l, rating: shownRating(pf), homeId: v.o });
+  }
+});
+
+/** Home: befriend someone met on a match server, by their home identity. */
+export const addFriendById = spacetimedb.reducer({ target: t.string(), name: t.string() }, (ctx, { target, name }) => {
+  if (!/^[0-9a-f]{64}$/.test(target)) throw new SenderError('Invalid player');
+  const them = Identity.fromString(target);
+  const owner = ownerOf(ctx, ctx.sender);
+  if (them.isEqual(owner) || them.isEqual(ctx.sender)) return;
+  const mine = [...ctx.db.friend.owner.filter(owner)];
+  if (mine.some((f) => f.friend.isEqual(them))) return;
+  if (mine.length >= C.FRIENDS_MAX) throw new SenderError(`Friends list is full (${C.FRIENDS_MAX})`);
+  ctx.db.friend.insert({ id: 0n, owner, friend: them, name: cleanName(name) });
+});
+
+/** Home: invite a friend to a room on any server; the code says which. */
+export const inviteToRoom = spacetimedb.reducer({ target: t.identity(), code: t.string(), from: t.string() }, (ctx, { target, code, from }) => {
+  const wanted = validRoomCode(code);
+  if (!wanted) throw new SenderError('Invalid room code');
+  if (target.isEqual(ctx.sender)) return;
+  if (!cooldownOk(ctx, 'inviteMicros', C.INVITE_COOLDOWN_SEC)) throw new SenderError('Slow down: try again in a moment');
+  ctx.db.inviteEv.insert({ to: target, from: cleanName(from), roomCode: wanted });
+});
+
+type OutboxRow = Infer<typeof outbox.rowType>;
+
+/** Home: count a round collected from a match server, like one played here. */
+function applyResult(ctx: Ctx, a: OutboxRow): void {
+  if (!/^[0-9a-f]{64}$/.test(a.owner) || !Number.isFinite(a.change) || Math.abs(a.change) > 100) return;
+  const owner = Identity.fromString(a.owner);
+  const name = cleanName(a.name);
+  if (a.abandon) return creditLeave(ctx, owner, name, a.change);
+  creditRound(ctx, owner, { name, kills: Math.min(a.kills, 500), deaths: a.deaths, score: a.score, won: a.won, contested: a.contested, change: a.rated ? a.change : undefined });
+}
+
+/** Match server: home has collected everything up to `upTo`. */
+export const ackResults = spacetimedb.reducer({ upTo: t.u64() }, (ctx, { upTo }) => {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role !== 'match' || !reg.trusted.split(',').map((x) => x.trim()).includes(ctx.sender.toHexString())) throw new SenderError('Not the home server');
+  for (const row of [...ctx.db.outbox.iter()]) if (row.id <= upTo) ctx.db.outbox.id.delete(row.id);
+});
+
+/** Collect often while rounds are coming in, rarely once the match server has gone quiet. */
+const PULL_BUSY_SEC = 5;
+const PULL_QUIET_SEC = 60;
+const PULL_QUIET_AFTER_SEC = 600;
+
+/** Home: keep collecting while a match server is configured. */
+function startPulling(ctx: Ctx): void {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role === 'match' || !reg.peerUrl || ctx.db.pullJob.count() > 0n) return;
+  ctx.db.pullJob.insert({ scheduledId: 0n, scheduledAt: atMicros(nowMicros(ctx) + secToMicros(1)) });
+}
+
+/** Read one SQL result over HTTP into plain objects keyed by column name. */
+function sqlRows(body: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const results = JSON.parse(body) as { schema: { elements: { name: { some?: string } | string }[] }; rows: unknown[][] }[];
+  for (const res of results) {
+    const names = res.schema.elements.map((e) => (typeof e.name === 'string' ? e.name : e.name.some ?? ''));
+    for (const r of res.rows) out.push(Object.fromEntries(names.map((n, i) => [n, r[i]])));
+  }
+  return out;
+}
+
+/** Home: collect finished rounds from the match server, count them, then let it clear them. */
+export const pullResults = spacetimedb.procedure({ onSchedule: pullJob }, { job: pullJob.rowType }, t.unit(), (ctx) => {
+  const reg = ctx.withTx((tx) => tx.db.region.id.find(0));
+  let collected: OutboxRow[] = [];
+  if (reg && reg.role !== 'match' && reg.peerUrl) {
+    try {
+      const res = ctx.http.fetch(`${reg.peerUrl}/v1/database/${reg.peerDb}/sql`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${reg.peerToken}`, 'Content-Type': 'text/plain' },
+        body: `SELECT * FROM outbox WHERE id > ${reg.lastPulled}`,
+      });
+      if (res.status === 200) {
+        collected = sqlRows(res.text()).map((r) => ({
+          id: BigInt(r.id as number | string), owner: String(r.owner), name: String(r.name), kills: Number(r.kills), deaths: Number(r.deaths),
+          score: Number(r.score), won: !!r.won, contested: !!r.contested, rated: !!r.rated, change: Number(r.change), abandon: !!r.abandon,
+        })).sort((a, b) => (a.id < b.id ? -1 : 1));
+      } else console.error(`collect results: ${res.status} ${res.text().slice(0, 200)}`);
+    } catch (e) {
+      console.error(`collect results: ${String(e).slice(0, 200)}`);
+    }
+  }
+  const upTo = ctx.withTx((tx) => {
+    const now = tx.db.region.id.find(0);
+    let last = now?.lastPulled ?? 0n;
+    for (const row of collected) {
+      if (row.id <= last) continue;
+      applyResult(tx as unknown as Ctx, row);
+      last = row.id;
+    }
+    const at = tx.timestamp.microsSinceUnixEpoch;
+    const hit = collected.length > 0 ? at : now?.lastHitMicros ?? 0n;
+    if (now && (last !== now.lastPulled || hit !== now.lastHitMicros)) tx.db.region.id.update({ ...now, lastPulled: last, lastHitMicros: hit });
+    for (const j of [...tx.db.pullJob.iter()]) tx.db.pullJob.scheduledId.delete(j.scheduledId);
+    const busy = at - hit < secToMicros(PULL_QUIET_AFTER_SEC);
+    if (now && now.role !== 'match' && now.peerUrl) tx.db.pullJob.insert({ scheduledId: 0n, scheduledAt: atMicros(at + secToMicros(busy ? PULL_BUSY_SEC : PULL_QUIET_SEC)) });
+    return collected.length ? last : 0n;
+  });
+  if (reg && upTo > 0n) {
+    try {
+      ctx.http.fetch(`${reg.peerUrl}/v1/database/${reg.peerDb}/call/ack_results`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${reg.peerToken}`, 'Content-Type': 'application/json' },
+        body: `[${upTo}]`,
+      });
+    } catch {
+      // Cleared next time: the ids are remembered, so nothing counts twice.
+    }
+  }
+  return {};
 });
 
 // ============================================================================
@@ -2830,6 +3367,7 @@ export const reportError = spacetimedb.reducer({ place: t.string(), message: t.s
 // ============================================================================
 
 export const onConnect = spacetimedb.clientConnected((ctx) => {
+  startPulling(ctx);
   console.info(`client connected ${ctx.sender.toHexString().slice(0, 8)}`);
   // Still in a room from before (a reopened tab has no saved room code): straight back in.
   const p = ctx.db.player.identity.find(ctx.sender);

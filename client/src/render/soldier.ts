@@ -3,6 +3,7 @@
 // the jet flame flickers while thrusting.
 import { BitmapText, Container, Sprite, type Texture } from 'pixi.js';
 import { FLAG_GROUNDED, FLAG_JETTING, PLAYER_H } from '@shared/config';
+import { SLOT_BADGE, SLOT_BOOTS, SLOT_EYES, SLOT_HEAD, SLOT_SUIT, unpackLook } from '@shared/cosmetics';
 import { FONT } from './font';
 
 export const PLAYER_COLORS = [0x22d3ee, 0xf472b6, 0xa3e635, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf, 0xe5e7eb, 0x60a5fa, 0xfb923c, 0x86efac, 0xc4a484];
@@ -71,6 +72,12 @@ export class SoldierView {
   private phase = 0;
   private flameTick = 0;
   private currentWeapon = -1;
+  /** Wearables (see shared/cosmetics.ts). */
+  private hat: Sprite;
+  private suit: Sprite;
+  private medal: Sprite;
+  private boots: Sprite[];
+  private look = -1;
 
   constructor(private tex: Record<string, Texture>, name: string, colorIdx: number) {
     this.legL = part(tex.leg, 0.5, 0.1);
@@ -102,7 +109,17 @@ export class SoldierView {
     this.helmet.position.set(1, -42);
     this.visor.position.set(2, -42);
     this.armGroup.position.set(0, -30);
-    this.body.addChild(this.flame, this.jet, this.legL, this.legR, this.torso, this.helmet, this.visor, this.armGroup);
+    this.hat = part(tex.square, 0.5, 1);
+    this.suit = part(tex.square, 0.5, 0.5);
+    this.medal = part(tex.square, 0.5, 0.5);
+    this.boots = [this.legL, this.legR].map((leg) => {
+      const b = part(tex.square, 0.5, 0);
+      b.position.set(0, 10);
+      leg.addChild(b);
+      return b;
+    });
+    this.body.addChild(this.flame, this.jet, this.legL, this.legR, this.torso, this.suit, this.medal, this.helmet, this.visor, this.hat, this.armGroup);
+    this.setLook(0);
 
     this.bubble.position.set(0, -PLAYER_H / 2);
     this.armor.position.set(0, -PLAYER_H / 2);
@@ -135,6 +152,23 @@ export class SoldierView {
     this.helmet.tint = c;
     this.armGroup.children[1].tint = c;
     this.tag.tint = c;
+  }
+
+  /** Put on a packed look; pieces the atlas lacks are left off. */
+  setLook(look: number): void {
+    if (look === this.look) return;
+    this.look = look;
+    const items = unpackLook(look);
+    const use = (s: Sprite, name: string | null) => {
+      const tex = name ? this.tex[name] : undefined;
+      s.visible = !!tex;
+      if (tex) s.texture = tex;
+    };
+    use(this.hat, items[SLOT_HEAD] ? `hat${items[SLOT_HEAD]}` : null);
+    use(this.suit, items[SLOT_SUIT] ? `suit${items[SLOT_SUIT]}` : null);
+    use(this.medal, items[SLOT_BADGE] ? `medal${items[SLOT_BADGE]}` : null);
+    for (const b of this.boots) use(b, items[SLOT_BOOTS] ? `boot${items[SLOT_BOOTS]}` : null);
+    this.visor.texture = (items[SLOT_EYES] && this.tex[`eyes${items[SLOT_EYES]}`]) || this.tex.visor;
   }
 
   setName(name: string): void {
@@ -180,6 +214,9 @@ export class SoldierView {
     }
     this.helmet.y = this.torso.y - 14;
     this.visor.y = this.helmet.y;
+    this.hat.position.set(1, this.helmet.y - 5);
+    this.suit.y = this.torso.y;
+    this.medal.position.set(4, this.torso.y - 3);
 
     this.flame.visible = jetting;
     if (jetting) {

@@ -8,10 +8,11 @@ import './style.css';
 import { Application } from 'pixi.js';
 import * as C from '@shared/config';
 import { MAP_NAMES } from '@shared/map';
-import { GRENADES, PRIMARIES, effectiveNade, nadeOptions } from '@shared/weapons';
-import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, placed, tierOf } from '@shared/rating';
-import type { Player, Profile, RatingBoard, Room, SeasonBoard } from './module_bindings/types';
+import { GRENADES, PRIMARIES, WEAPONS, effectiveNade, nadeOptions } from '@shared/weapons';
+import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, TIERS, placed, tierOf } from '@shared/rating';
+import type { Player, Profile, RatingBoard, Room, SeasonBoard, Trophy } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
+import { HOME, REGIONS, measurePing, regionById, regionOfCode, type Region } from './net/regions';
 import { TimeSync } from './net/timesync';
 import { buildAtlas } from './render/atlas';
 import { installFont } from './render/font';
@@ -30,6 +31,7 @@ import { installGuards, reportError, resetFatal, setErrorSink } from './ui/guard
 import { Social } from './ui/social';
 import { OBJECTIVE_NAMES, RoomBrowser } from './ui/rooms';
 import { rankText, tierTag } from './ui/rank';
+import { Locker } from './ui/locker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -137,12 +139,16 @@ async function boot(): Promise<void> {
   setProgress(0.3, 'Baking the rig…');
   await nextFrame();
 
-  const net = new Net();
+  /** Home keeps the player's progress; `net` is whichever server hosts their match. */
+  const home = new Net(HOME, true);
+  let net = home;
+  const nets = new Map<string, Net>([[HOME.id, home]]);
+  const pings = new Map<string, number>();
   const time = new TimeSync((clientMs) => void net.conn?.reducers.ping({ clientMs, rttMs: Math.round(time.rtt) }).catch(() => {}));
   const audio = new Audio();
   const input = new Input();
   const hud = new Hud();
-  hud.causeIcons = { 0: atlas.iconURL('w0'), 1: atlas.iconURL('w1'), 2: atlas.iconURL('w2'), 3: atlas.iconURL('w3'), 4: atlas.iconURL('w4'), 5: atlas.iconURL('w5'), 6: atlas.iconURL('w6'), 7: atlas.iconURL('w7'), [C.CAUSE_ACID]: atlas.iconURL('bubbleAcid', 3), [C.CAUSE_IMPACT]: atlas.iconURL('nade1') };
+  hud.causeIcons = { 0: atlas.iconURL('w0'), 1: atlas.iconURL('w1'), 2: atlas.iconURL('w2'), 3: atlas.iconURL('w3'), 4: atlas.iconURL('w4'), 5: atlas.iconURL('w5'), 6: atlas.iconURL('w6'), 7: atlas.iconURL('w7'), 8: atlas.iconURL('w8'), [C.CAUSE_ROCKET]: atlas.iconURL('rocket'), [C.CAUSE_ACID]: atlas.iconURL('bubbleAcid', 3), [C.CAUSE_IMPACT]: atlas.iconURL('nade1') };
   const game = new Game(app, atlas, audio, net, time, input, hud);
   game.setQuality(settings.quality);
   game.debug = settings.showDebug;
@@ -157,10 +163,12 @@ async function boot(): Promise<void> {
   setupHowTo(atlas);
   const crownURL = atlas.iconURL('crownIcon');
   // Exposed for automated tests and debugging in the console.
-  (window as unknown as { __tl: unknown }).__tl = { game, net, time, app, audio };
+  (window as unknown as { __tl: unknown }).__tl = { game, get net() { return net; }, home, time, app, audio };
+  game.bots.region = () => net.region;
 
   // Connect while the audio is being synthesised.
-  const connected = net.connect();
+  const connected = home.connect();
+  if (REGIONS.length > 1) for (const r of REGIONS) void measurePing(r).then((ms) => { pings.set(r.id, ms); showRegion(); renderRegions(); });
   setProgress(0.45, 'Synthesising audio…');
   await audio.generate((f) => setProgress(0.45 + f * 0.55));
   setProgress(1, 'Ready');
@@ -240,7 +248,9 @@ async function boot(): Promise<void> {
   paintStickerLocks();
 
   const social = new Social({
-    net,
+    net: home,
+    play: () => net,
+    name: () => nameValue(),
     settings,
     toast,
     call,
@@ -255,10 +265,27 @@ async function boot(): Promise<void> {
     watch: (code) => void watch(code),
     rating: () => myRating,
     click: () => audio.play('click'),
+    ping: (id) => (id === net.region.id && time.synced ? time.rtt : pings.get(id)),
+    opened: () => { for (const r of REGIONS) void netFor(r).catch(() => {}); },
+  });
+  let trophies: Trophy[] = [];
+  const locker = new Locker({
+    icon: (name) => atlas.iconURL(name, 3),
+    record: () => (myProfile ? { ...myProfile, bestMedal: trophies.reduce((m, t) => Math.max(m, t.tier), -1) } : null),
+    look: () => myProfile?.look ?? 0,
+    color: () => '#22D3EE',
+    wear: (look) => {
+      if (!myProfile) { toast('Finish a round first: there is nothing to wear yet'); return; }
+      void call(home.conn?.reducers.setLook({ look })).then((ok) => { if (ok && net !== home) void passTo(net); });
+    },
+    click: () => audio.play('click'),
+  });
+  $('profile-tabs').addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab === 'locker') locker.render();
   });
   $('train-hint').classList.toggle('hidden', settings.trained);
   // The first unexpected error of each kind reaches the moderators too (see the privacy policy).
-  setErrorSink((place, message) => void net.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
+  setErrorSink((place, message) => void home.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
 
   // ---------------------------------------------------------------- profile and season
   /** This player's rating as others see it (0 while placing). */
@@ -267,6 +294,7 @@ async function boot(): Promise<void> {
   function renderProfile(p: Profile): void {
     myProfile = p;
     myRating = placed(p.ratedRounds) ? Math.round(p.rating) : 0;
+    if (!$('locker-items').closest('.tab-body')?.classList.contains('hidden')) locker.render();
     const rank = $('pf-rank');
     rank.textContent = rankText(p.rating, p.ratedRounds);
     rank.style.color = myRating ? tierOf(myRating).color : '';
@@ -294,11 +322,18 @@ async function boot(): Promise<void> {
       const t = tierOf(p.rating);
       $('rank-card').innerHTML = `<b style="color:${t.color}">${t.name}</b><span class="rank-num">${Math.round(p.rating)}</span><small>Best ${Math.round(p.peakRating)} · ${p.ratedRounds} rated rounds${p.abandons ? ` · left ${p.abandons}` : ''}</small>`;
     }
-    const rows = [...ladderRows].sort((a, b) => b.rating - a.rating);
+    const season = C.seasonOf(Date.now());
+    const next = new Date(Date.UTC(Math.floor(season / 12), (season % 12) + 1, 1));
+    const days = Math.max(1, Math.ceil((next.getTime() - Date.now()) / 86_400_000));
+    $('season-left').textContent = `Season ${C.seasonName(season)} ends in ${days} ${days === 1 ? 'day' : 'days'}. Your best rank this season earns its medal, then ratings ease halfway back to 1000.`;
+    const past = [...trophies].sort((a, b) => b.season - a.season);
+    $('trophy-list').classList.toggle('hidden', past.length === 0);
+    $('trophy-list').innerHTML = past.map((t) => `<li style="color:${TIERS[t.tier]?.color ?? 'inherit'}">${C.seasonName(t.season)} · ${TIERS[t.tier]?.name ?? ''} ${t.rating}</li>`).join('');
+    const rows = [...ladderRows].filter((r) => r.season === season).sort((a, b) => b.rating - a.rating);
     $('ladder-empty').classList.toggle('hidden', rows.length > 0);
     $('ladder-table').classList.toggle('hidden', rows.length === 0);
     $('ladder-body').innerHTML = rows.map((r, i) => {
-      const me = r.identity.toHexString() === net.ownerKey ? ' class="me"' : '';
+      const me = r.identity.toHexString() === home.ownerKey ? ' class="me"' : '';
       return `<tr${me}><td><span class="rank r${i + 1}">${i + 1}</span></td><td>${escapeHtml(r.name)}</td><td>${tierTag(r.rating)}</td><td class="num">${r.rating}</td></tr>`;
     }).join('');
   }
@@ -310,7 +345,7 @@ async function boot(): Promise<void> {
     $('season-empty').classList.toggle('hidden', rows.length > 0);
     $('season-table').classList.toggle('hidden', rows.length === 0);
     $('season-body').innerHTML = rows.map((r, i) => {
-      const me = r.identity.toHexString() === net.ownerKey ? ' class="me"' : '';
+      const me = r.identity.toHexString() === home.ownerKey ? ' class="me"' : '';
       return `<tr${me}><td><span class="rank r${i + 1}">${i + 1}</span></td><td>${escapeHtml(r.name)}</td><td class="num">${r.level}</td><td class="num">${r.score}</td></tr>`;
     }).join('');
   }
@@ -343,9 +378,18 @@ async function boot(): Promise<void> {
     invite: (e) => social.onInvite(e),
     friends: (rows) => { social.setFriends(rows); queueRoute(); },
     challenge: (c, old) => social.onChallenge(c, old),
+    trophies: (rows, fresh) => {
+      trophies = rows;
+      if (fresh) {
+        audio.play('sting', 0.6);
+        toast(`Season ${C.seasonName(fresh.season)} finished in ${TIERS[fresh.tier]?.name}: ${TIERS[fresh.tier]?.name} medal unlocked`, 'info');
+      }
+      renderRanked();
+      if (!$('locker-items').closest('.tab-body')?.classList.contains('hidden')) locker.render();
+    },
     owner: () => {
       // Linked or unlinked: the level, stickers and trails now follow another profile.
-      const pf = net.owner ? net.conn?.db.profile.identity.find(net.owner) : undefined;
+      const pf = home.owner ? home.conn?.db.profile.identity.find(home.owner) : undefined;
       if (pf) renderProfile(pf);
       else {
         myLevel = 1;
@@ -366,7 +410,7 @@ async function boot(): Promise<void> {
     },
     pong: (e) => time.onPong(e.clientMs, e.serverMicros),
     profile: (p, old) => {
-      if (p.identity.toHexString() !== net.ownerKey) return;
+      if (p.identity.toHexString() !== home.ownerKey) return;
       const was = myLevel;
       renderProfile(p);
       if (old && p.xp > old.xp) toast(`+${p.xp - old.xp} XP`, 'info');
@@ -393,7 +437,8 @@ async function boot(): Promise<void> {
       ladderRows = rows;
       renderRanked();
     },
-    listings: (rows) => rooms.set(rows),
+    listings: (region, rows) => rooms.set(region, rows),
+    pass: (pass) => { const w = passWaiters.shift(); w?.(pass); },
     roomChanged: (r) => {
       if (r && r.id === myRoomId) game.setRoom(r);
       queueRoute();
@@ -459,6 +504,7 @@ async function boot(): Promise<void> {
     if (callServer && !watching) void net.conn?.reducers.leaveRoom({}).catch(() => {});
     watching = null;
     training = null;
+    duelOpponent = '';
     document.body.classList.remove('spectating');
     Net.savedRoom = null;
     myRoomId = null;
@@ -477,13 +523,89 @@ async function boot(): Promise<void> {
 
   async function rejoinSaved(): Promise<void> {
     const code = Net.savedRoom;
-    if (!code || !net.conn) return;
+    if (!code || !(await playOn(regionOfCode(code))) || !net.conn) return;
     try {
       await net.conn.reducers.joinRoom({ code, name: nameValue(), bot: false });
     } catch {
       Net.savedRoom = null;
       queueRoute();
     }
+  }
+
+  // ---------------------------------------------------------------- regions
+  /** The server new matches go to: the player's pick, or the one with the lowest ping. */
+  function chosenRegion(): Region {
+    const picked = regionById(settings.region);
+    if (picked) return picked;
+    let best = HOME;
+    for (const r of REGIONS) if ((pings.get(r.id) ?? Infinity) < (pings.get(best.id) ?? Infinity) - 20) best = r;
+    return best;
+  }
+
+  /** The connection to one server, opened the first time it is needed. */
+  async function netFor(r: Region): Promise<Net> {
+    let n = nets.get(r.id);
+    if (!n) {
+      n = new Net(r, false);
+      n.h = home.h;
+      nets.set(r.id, n);
+    }
+    if (!n.conn) {
+      const ready = n.connect();
+      const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 12000));
+      await Promise.race([ready, late]);
+    }
+    return n;
+  }
+
+  /** Passes from home arrive as events, in the order they were asked for. */
+  const passWaiters: ((pass: string) => void)[] = [];
+  /** Show a match server who this player is at home, so its rounds count there. */
+  async function passTo(n: Net): Promise<void> {
+    if (n === home || !home.conn || !n.conn || !n.identity) return;
+    const pass = new Promise<string>((resolve, reject) => {
+      passWaiters.push(resolve);
+      setTimeout(() => reject(new Error('no pass')), 8000);
+    });
+    await home.conn.reducers.requestPass({ remote: n.identity.toHexString() });
+    await n.conn.reducers.usePass({ pass: await pass });
+  }
+
+  /** Play on this server from now on. Leaves a room on another server first. */
+  async function playOn(r: Region): Promise<boolean> {
+    if (net.region.id === r.id) {
+      if (net !== home) await passTo(net).catch(() => {});
+      return true;
+    }
+    let n: Net;
+    try {
+      n = await netFor(r);
+    } catch {
+      toast(`Could not reach the ${r.name} server`);
+      return false;
+    }
+    try {
+      await passTo(n);
+    } catch {
+      toast('Playing as a guest: this match will not count toward your progress');
+    }
+    if (myRoomId !== null) leaveLocal(true);
+    game.bots.cool();
+    net = n;
+    game.net = n;
+    time.start();
+    showRegion();
+    return true;
+  }
+
+  /** The small server label on the home screen. */
+  function showRegion(): void {
+    const el = $('region-chip');
+    if (REGIONS.length < 2) { el.classList.add('hidden'); return; }
+    const r = chosenRegion();
+    const ms = pings.get(r.id);
+    el.textContent = `${r.name}${ms !== undefined && Number.isFinite(ms) ? ` · ${Math.round(ms)} ms` : ''}`;
+    el.classList.remove('hidden');
   }
 
   // ---------------------------------------------------------------- router
@@ -569,6 +691,7 @@ async function boot(): Promise<void> {
     placeEmoteDock();
     checkRotate();
     fillQuickRoom(room);
+    duelStatus(room);
     $('training').classList.toggle('hidden', training !== 'on' || ended);
   }
 
@@ -589,8 +712,10 @@ async function boot(): Promise<void> {
     showScreen('scr-game');
     touch.show(false);
     game.spectating = true;
-    const target = game.spectateTargets().find((t) => t.key === game.spectateKey);
-    $('spec-name').textContent = room.state === 1 ? target?.name ?? 'Waiting for players' : room.state === 2 ? 'Round over' : 'Waiting for the round to start';
+    const info = room.state === 1 ? game.spectateInfo() : null;
+    $('spec-name').textContent = info?.name ?? (game.inKillcam ? 'Killcam' : room.state === 1 ? 'Waiting for players' : room.state === 2 ? 'Round over' : 'Waiting for the round to start');
+    $('spec-info').textContent = info ? `${info.hp} HP${info.shield ? ` +${info.shield}` : ''} · ${WEAPONS[info.weapon]?.name ?? ''}` : '';
+    $('btn-skip-killcam').classList.toggle('hidden', !game.inKillcam);
     showOverlay('scr-board', room.state === 2 || boardHeld);
     if (room.state === 2 || boardHeld) renderBoard(room.state === 2);
   }
@@ -606,6 +731,7 @@ async function boot(): Promise<void> {
   $('btn-spec-next').addEventListener('click', () => cycleSpectate(1));
   $('btn-spec-leave').addEventListener('click', () => leaveLocal(false));
   async function watch(code: string): Promise<void> {
+    if (!(await playOn(regionOfCode(code)))) return;
     const room = await net.findRoom(code);
     if (!room) { toast('Room not found'); return; }
     game.clear();
@@ -693,18 +819,34 @@ async function boot(): Promise<void> {
   /** Quick Play: the host's tab keeps the room lively with CPU players, and gives them up to humans. */
   let fillingRoom = false;
   function fillQuickRoom(room: Room): void {
-    if (!room.quick || !isHost() || fillingRoom) return;
+    if (!(room.quick || room.duel) || !isHost() || fillingRoom) return;
     game.bots.warm();
-    const total = roomPlayers().length;
-    if (total < C.QUICK_MIN_PLAYERS) {
+    const players = roomPlayers();
+    const total = players.length;
+    // A duel keeps one CPU only while its host waits alone.
+    const want = room.duel ? (players.filter((p) => !p.isBot).length === 1 ? 2 : 0) : C.QUICK_MIN_PLAYERS;
+    if (total < want) {
       fillingRoom = true;
       void game.bots.add(room.code).catch((e) => console.warn('CPU player failed to join', e)).finally(() => {
         fillingRoom = false;
         queueRoute();
       });
-    } else if (total > C.QUICK_MIN_PLAYERS && game.bots.bots.length > 0) {
+    } else if (total > want && game.bots.bots.length > 0) {
       game.bots.removeOne();
     }
+  }
+
+  /** Duels: say who the opponent is when they arrive. */
+  let duelOpponent = '';
+  function duelStatus(room: Room): void {
+    const opp = room.duel ? roomPlayers().find((p) => !p.isBot && p.identity.toHexString() !== net.myKey) : undefined;
+    $('duel-wait').classList.toggle('hidden', !room.duel || !!opp || room.state === 2);
+    const key = opp?.identity.toHexString() ?? '';
+    if (key && key !== duelOpponent) {
+      audio.play('sting', 0.6);
+      toast(`Duel: ${opp!.name}${opp!.rating ? ` · ${rankText(opp!.rating, PLACEMENT_ROUNDS)}` : ''} · first to ${C.duelKills(room.dev)}`, 'info');
+    }
+    duelOpponent = key;
   }
 
   // ---------------------------------------------------------------- lobby
@@ -713,6 +855,10 @@ async function boot(): Promise<void> {
     const host = isHost();
     if (host) game.bots.warm();
     lobby.render(room, players, net.myKey, host, crownURL, host ? game.bots.joining : 0);
+    // Everyone plays on the room's server, so a far-away player feels every shot late.
+    const far = players.filter((p) => !p.isBot && p.pingMs > 160);
+    $('lobby-lag').classList.toggle('hidden', far.length === 0);
+    $('lobby-lag').textContent = far.length === 0 ? '' : `${far.map((p) => `${p.name} ${p.pingMs} ms`).join(', ')} on this ${REGIONS.length > 1 ? `${net.region.name} ` : ''}server. ${REGIONS.length > 1 ? 'A room on the server nearer to most of you plays better: change it in Settings and make a new room.' : 'Expect them to feel some delay.'}`;
     $('btn-start').classList.toggle('hidden', !host);
     $('bot-row').classList.toggle('hidden', !host);
     $('btn-rmbot').classList.toggle('hidden', game.bots.count === 0);
@@ -964,6 +1110,24 @@ async function boot(): Promise<void> {
     saveSettings(settings);
     renderQuality();
   });
+  const segR = $('seg-region');
+  function renderRegions(): void {
+    const segR = $('seg-region');
+    $('set-region').classList.toggle('hidden', REGIONS.length < 2);
+    const label = (r: Region) => `${r.name}${pings.has(r.id) && Number.isFinite(pings.get(r.id)!) ? ` ${Math.round(pings.get(r.id)!)} ms` : ''}`;
+    segR.innerHTML = [`<button data-r="auto" class="${settings.region === 'auto' ? 'on' : ''}">auto</button>`, ...REGIONS.map((r) => `<button data-r="${r.id}" class="${settings.region === r.id ? 'on' : ''}">${escapeHtml(label(r))}</button>`)].join('');
+
+  }
+  renderRegions();
+  segR.addEventListener('click', (e) => {
+    const id = (e.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.r;
+    if (!id) return;
+    settings.region = id;
+    saveSettings(settings);
+    renderRegions();
+    showRegion();
+  });
+  $('region-chip').addEventListener('click', () => { audio.play('click'); $('btn-settings').click(); });
   const chkFps = $<HTMLInputElement>('set-fps');
   chkFps.checked = settings.showDebug;
   chkFps.addEventListener('change', () => { settings.showDebug = chkFps.checked; game.debug = chkFps.checked; saveSettings(settings); });
@@ -1042,17 +1206,23 @@ async function boot(): Promise<void> {
   $('btn-quick').addEventListener('click', async () => {
     audio.play('click');
     saveName();
-    await call(net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
+    if (await playOn(chosenRegion())) await call(net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
+  });
+  $('btn-duel').addEventListener('click', async () => {
+    audio.play('click');
+    saveName();
+    if (await playOn(chosenRegion())) await call(net.conn?.reducers.duel({ name: nameValue(), dev: DEV }));
   });
   $('btn-create').addEventListener('click', async () => {
     audio.play('click');
     saveName();
-    await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
+    if (await playOn(chosenRegion())) await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
   });
   const join = async (code = inCode.value.trim().toUpperCase()) => {
     audio.play('click');
     if (code.length !== 4) { toast('Enter the 4-letter room code'); return false; }
     saveName();
+    if (!(await playOn(regionOfCode(code)))) return false;
     return call(net.conn?.reducers.joinRoom({ code, name: nameValue(), bot: false }));
   };
   $('btn-join').addEventListener('click', () => void join());
@@ -1126,16 +1296,16 @@ async function boot(): Promise<void> {
    * that window never fired a callback. Read what the client cache already holds.
    */
   function catchUp(): void {
-    const db = net.conn?.db;
-    if (!db || !net.identity) return;
-    const pf = db.profile.identity.find(net.owner ?? net.identity);
+    const db = home.conn?.db;
+    if (!db || !home.identity) return;
+    const pf = db.profile.identity.find(home.owner ?? home.identity);
     if (pf) renderProfile(pf);
     boardRows = [...db.seasonBoard.iter()];
     renderSeason();
     ladderRows = [...db.ratingBoard.iter()];
     renderRanked();
-    rooms.set([...db.roomListing.iter()]);
-    const mine = db.player.identity.find(net.identity);
+    rooms.set(HOME.id, [...db.roomListing.iter()]);
+    const mine = db.player.identity.find(home.identity);
     if (mine && mine.roomId !== myRoomId) enterRoom(mine.roomId);
   }
 

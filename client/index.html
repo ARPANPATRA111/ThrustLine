@@ -48,6 +48,7 @@
       <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H3.5a3.5 3.5 0 0 0 3.8 4.2M17 6h3.5a3.5 3.5 0 0 1-3.8 4.2M12 14v4M8 21h8" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none"/></symbol>
       <symbol id="i-skull" viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 0-5 14.2V20h10v-2.8A8 8 0 0 0 12 3z" fill="currentColor"/><circle cx="9" cy="11.5" r="2" fill="#070b18"/><circle cx="15" cy="11.5" r="2" fill="#070b18"/></symbol>
       <symbol id="i-acid" viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z" fill="currentColor"/></symbol>
+      <symbol id="i-duel" viewBox="0 0 24 24"><path d="M4 4l9 9M20 4l-9 9M3 17l4 4M21 17l-4 4M6 15l3 3M18 15l-3 3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></symbol>
       <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6z" fill="currentColor"/></symbol>
       <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><path d="M3 7l9 4 9-4M12 11v10" stroke="currentColor" stroke-width="2" fill="none"/></symbol>
       <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 7v5l3 3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></symbol>
@@ -92,7 +93,7 @@
         <div class="card home-card">
           <div class="name-head">
             <label class="lbl" for="in-name">Your callsign</label>
-            <div id="profile-chip" class="profile-chip hidden"><b id="pf-rank" class="pf-rank hidden"></b><b id="pf-level">LV 1</b><span class="pf-bar"><i id="pf-fill"></i></span></div>
+            <button id="region-chip" type="button" class="region-chip hidden" title="Server for new matches"></button><div id="profile-chip" class="profile-chip hidden"><b id="pf-rank" class="pf-rank hidden"></b><b id="pf-level">LV 1</b><span class="pf-bar"><i id="pf-fill"></i></span></div>
           </div>
           <div class="field-row">
             <input id="in-name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Callsign" />
@@ -100,7 +101,10 @@
           </div>
           <div id="train-hint" class="train-hint hidden"><span>New here? Learn the controls in a two-minute round against easy CPUs.</span><button id="btn-train-hint" class="btn secondary sm">Try it</button></div>
           <button id="btn-quick" class="btn primary xl"><svg class="ic"><use href="#i-bolt" /></svg>Quick Play</button>
-          <button id="btn-browse" class="btn secondary lg"><svg class="ic"><use href="#i-globe" /></svg>Browse rooms<span id="browse-live" class="live-pill hidden"></span></button>
+          <div class="btn-pair">
+            <button id="btn-duel" class="btn secondary lg"><svg class="ic"><use href="#i-duel" /></svg>1v1 Duel</button>
+            <button id="btn-browse" class="btn secondary lg"><svg class="ic"><use href="#i-globe" /></svg>Browse<span id="browse-live" class="live-pill hidden"></span></button>
+          </div>
           <div class="divider"><span>or play with friends</span></div>
           <button id="btn-create" class="btn secondary lg"><svg class="ic"><use href="#i-plus" /></svg>Create room</button>
           <div class="field-row">
@@ -136,6 +140,7 @@
         <div class="card players-card">
           <div class="card-title"><svg class="ic"><use href="#i-users" /></svg>Players<span id="lobby-count" class="count">1/12</span></div>
           <ul id="lobby-players" class="plist"></ul>
+          <p id="lobby-lag" class="muted small hidden"></p>
           <label id="tog-listed" class="tog listed-tog hidden" title="Anyone can find and join a public room from Browse rooms"><input id="chk-listed" type="checkbox" /><span class="sw"></span><svg class="ic"><use href="#i-globe" /></svg><span id="listed-label">Public room</span></label>
           <button id="btn-invite-friends" class="btn ghost sm hidden"><svg class="ic"><use href="#i-friend" /></svg>Invite friends</button>
           <button id="btn-switch-team" class="btn secondary sm hidden"><svg class="ic"><use href="#i-swap" /></svg>Switch team</button>
@@ -237,12 +242,13 @@
       <div id="debug" class="debug hidden"></div>
       <div id="spec-bar" class="spec-bar">
         <button id="btn-spec-prev" class="icon-btn" aria-label="Previous player"><svg class="ic"><use href="#i-back" /></svg></button>
-        <span><small>WATCHING</small><b id="spec-name">-</b></span>
+        <span><small>WATCHING</small><b id="spec-name">-</b><i id="spec-info"></i></span>
         <button id="btn-spec-next" class="icon-btn" aria-label="Next player"><svg class="ic"><use href="#i-next" /></svg></button>
         <button id="btn-spec-leave" class="btn ghost sm">Leave</button>
       </div>
       <button id="btn-skip-killcam" class="btn ghost sm skip-killcam hidden">Skip killcam</button>
       <ol id="training" class="training hidden"></ol>
+      <div id="duel-wait" class="duel-wait hidden"><b>Looking for an opponent</b><small>Warm up against a CPU until someone joins.</small></div>
     </section>
 
     <!-- Respawn overlay -->
@@ -350,6 +356,7 @@
           <label class="slider">Camera shake<input id="set-shake" type="range" min="0" max="1" step="0.05" /></label>
           <label class="slider">Particles<input id="set-particles" type="range" min="0.2" max="1" step="0.05" /></label>
           <div class="slider">Graphics quality<div id="seg-quality" class="seg"></div></div>
+          <div id="set-region" class="slider hidden">Server for new matches<div id="seg-region" class="seg"></div></div>
           <label class="tog"><input id="set-fps" type="checkbox" /><span class="sw"></span>Detailed stats (F3)</label>
           <label class="tog"><input id="set-lefty" type="checkbox" /><span class="sw"></span>Left-handed touch</label>
           <label class="tog"><input id="set-colorblind" type="checkbox" /><span class="sw"></span>Colour-blind palette</label>
@@ -427,7 +434,7 @@
         <div class="panel-head">
           <div class="tabs" id="profile-tabs">
             <button data-tab="daily" class="tab on">Daily</button>
-            <button data-tab="trails" class="tab">Trails</button>
+            <button data-tab="locker" class="tab">Locker</button>
             <button data-tab="friends" class="tab">Friends</button>
             <button data-tab="ranked" class="tab">Ranked</button>
             <button data-tab="season" class="tab">Season</button>
@@ -439,9 +446,15 @@
           <p class="muted small">Three new challenges every day at midnight UTC. Finished rounds count toward them.</p>
           <ul id="daily-list" class="daily-list"></ul>
         </div>
-        <div class="tab-body hidden" data-pbody="trails">
-          <p class="muted small">A trail streams from your jetpack while you fly. New ones unlock as you level up.</p>
-          <div id="trail-list" class="trail-list"></div>
+        <div class="tab-body hidden" data-pbody="locker">
+          <div class="locker">
+            <canvas id="locker-preview" class="locker-preview" width="132" height="168" aria-label="Your pilot"></canvas>
+            <div class="locker-side">
+              <div id="locker-slots" class="chips"></div>
+              <div id="locker-items" class="trail-list"></div>
+              <div id="trail-list" class="trail-list hidden"></div>
+            </div>
+          </div>
         </div>
         <div class="tab-body hidden" data-pbody="friends">
           <p id="friends-note" class="muted small">Add people from the lobby or the scoreboard. Invite them to your room from here.</p>
@@ -449,6 +462,8 @@
         </div>
         <div class="tab-body hidden" data-pbody="ranked">
           <div id="rank-card" class="rank-card"></div>
+          <p id="season-left" class="muted small"></p>
+          <ul id="trophy-list" class="trophy-list hidden"></ul>
           <p class="muted small">Your rating moves after rounds against other people, by where you finish against them. Beating stronger players is worth more. CPU players never count, and you need to play at least half the round.</p>
           <p id="ladder-empty" class="muted">Nobody has finished their placement rounds yet.</p>
           <table id="ladder-table" class="board hidden">

@@ -54,8 +54,10 @@ export const WEAPON_DRAW: Draw[] = [
   (g) => { rr(g, 1, 3, 27, 5, 2); fillStroke(g, '#cfd8ff'); rr(g, 9, 7, 5, 6, 1); fillStroke(g, '#8e9ac8'); rr(g, 0, 2, 6, 6, 1.5); fillStroke(g, '#8e9ac8'); rr(g, 25, 2, 7, 4, 1); fillStroke(g, '#22d3ee', 1.5); },
   // Railgun: twin rails either side of the barrel
   (g) => { rr(g, 8, 1, 38, 3, 1); fillStroke(g, '#67e8f9', 1.5); rr(g, 8, 9, 38, 3, 1); fillStroke(g, '#67e8f9', 1.5); rr(g, 1, 4, 34, 5, 1.5); fillStroke(g, '#cfd8ff'); rr(g, 0, 3, 8, 7, 1.5); fillStroke(g, '#8e9ac8'); },
+  // Rocket launcher: a fat tube with a flared mouth and a grip underneath
+  (g) => { rr(g, 2, 2, 36, 9, 3); fillStroke(g, '#56628f'); rr(g, 34, 0, 8, 13, 2); fillStroke(g, '#ff7a45'); rr(g, 0, 3, 5, 7, 1.5); fillStroke(g, '#8e9ac8'); rr(g, 12, 10, 4, 5, 1); fillStroke(g, '#8e9ac8', 1.5); g.fillStyle = '#ffd54a'; g.fillRect(20, 4, 6, 2); },
 ];
-export const WEAPON_SIZE: [number, number][] = [[18, 11], [33, 12], [32, 10], [46, 9], [18, 6], [10, 13], [34, 14], [48, 13]];
+export const WEAPON_SIZE: [number, number][] = [[18, 11], [33, 12], [32, 10], [46, 9], [18, 6], [10, 13], [34, 14], [48, 13], [43, 16]];
 
 const PARTS: Part[] = [
   // ---------- Soldier (white parts get tinted per player) ----------
@@ -102,6 +104,9 @@ const PARTS: Part[] = [
   { name: 'pk2', w: 48, h: 48, draw: pickup('#7cff4f', (g) => { g.beginPath(); g.ellipse(24, 26, 7, 9, 0, 0, Math.PI * 2); fillStroke(g, '#5fcf3a'); rr(g, 21, 14, 6, 4, 1); fillStroke(g, '#8e9ac8', 1.5); }) },
   { name: 'pk3', w: 48, h: 48, draw: pickup('#22d3ee', (g) => { g.beginPath(); g.moveTo(24, 11); g.lineTo(35, 15); g.lineTo(35, 25); g.quadraticCurveTo(34, 33, 24, 38); g.quadraticCurveTo(14, 33, 13, 25); g.lineTo(13, 15); g.closePath(); fillStroke(g, '#bff6ff'); g.beginPath(); g.moveTo(24, 15); g.lineTo(24, 34); g.lineWidth = 3; g.strokeStyle = '#22d3ee'; g.stroke(); }) },
   { name: 'pk4', w: 48, h: 48, draw: pickup('#ffd54a', (g) => { rr(g, 9, 12, 30, 26, 3); fillStroke(g, '#56628f'); g.fillStyle = '#ffd54a'; g.fillRect(10, 21, 28, 4); g.fillRect(21, 13, 6, 24); }) },
+  // The rocket crate: same box, hazard orange.
+  { name: 'pk4r', w: 48, h: 48, draw: pickup('#ff7a45', (g) => { rr(g, 9, 12, 30, 26, 3); fillStroke(g, '#56628f'); g.fillStyle = '#ff7a45'; g.fillRect(10, 21, 28, 4); g.fillRect(21, 13, 6, 24); }) },
+  { name: 'rocket', w: 22, h: 10, draw: (g) => { rr(g, 4, 2, 14, 6, 2); fillStroke(g, '#e6ecff', 1.5); g.beginPath(); g.moveTo(18, 2); g.lineTo(22, 5); g.lineTo(18, 8); g.closePath(); fillStroke(g, '#ff4d6d', 1.5); g.beginPath(); g.moveTo(4, 2); g.lineTo(0, 0); g.lineTo(1, 5); g.lineTo(0, 10); g.lineTo(4, 8); g.closePath(); fillStroke(g, '#8e9ac8', 1.2); } },
   { name: 'chute', w: 64, h: 44, draw: (g, w) => { g.beginPath(); g.moveTo(3, 20); g.quadraticCurveTo(w / 2, -14, w - 3, 20); g.closePath(); fillStroke(g, '#ff7a45'); g.strokeStyle = 'rgba(238,242,255,0.75)'; g.lineWidth = 1; g.beginPath(); g.moveTo(3, 20); g.lineTo(w / 2, 43); g.lineTo(w - 3, 20); g.moveTo(w / 2, 6); g.lineTo(w / 2, 43); g.stroke(); } },
 
   // ---------- UI icons ----------
@@ -109,6 +114,99 @@ const PARTS: Part[] = [
   { name: 'crownIcon', w: 18, h: 12, draw: crown },
 ];
 WEAPON_DRAW.forEach((draw, i) => PARTS.push({ name: `w${i}`, w: WEAPON_SIZE[i][0], h: WEAPON_SIZE[i][1], draw }));
+
+// ---------- Wearables (see shared/cosmetics.ts; index 0 of each slot is the bare soldier) ----------
+// Hats sit on the helmet (anchor bottom centre), glasses replace the visor, suits lie over the
+// torso, boots hang from each leg and medals pin to the chest. All face right, like the body.
+const HAT_W = 26;
+const HAT_H = 20;
+const HATS: Draw[] = [
+  () => {},
+  // Cap
+  (g) => { g.beginPath(); g.moveTo(4, 17); g.quadraticCurveTo(5, 6, 13, 6); g.quadraticCurveTo(21, 6, 21, 17); g.closePath(); fillStroke(g, '#ff4d6d', 1.5); rr(g, 15, 14, 10, 4, 2); fillStroke(g, '#c2324e', 1.5); g.fillStyle = '#ffffff'; g.fillRect(11, 8, 4, 2); },
+  // Beanie
+  (g) => { g.beginPath(); g.moveTo(3, 17); g.quadraticCurveTo(3, 5, 13, 5); g.quadraticCurveTo(23, 5, 23, 17); g.closePath(); fillStroke(g, '#7c5cff', 1.5); rr(g, 2, 13, 22, 5, 2); fillStroke(g, '#5b3fd6', 1.5); g.beginPath(); g.arc(13, 4, 3, 0, Math.PI * 2); fillStroke(g, '#e6ecff', 1.2); },
+  // Headphones
+  (g) => { g.beginPath(); g.arc(13, 17, 10, Math.PI, 0); g.lineWidth = 3; g.strokeStyle = OUTLINE; g.stroke(); g.lineWidth = 1.6; g.strokeStyle = '#cfd8ff'; g.stroke(); rr(g, 0, 12, 6, 8, 2); fillStroke(g, '#22d3ee', 1.4); rr(g, 20, 12, 6, 8, 2); fillStroke(g, '#22d3ee', 1.4); },
+  // Mohawk
+  (g) => { g.beginPath(); g.moveTo(6, 18); for (let i = 0; i < 5; i++) { g.lineTo(7 + i * 3.4, 4 + (i % 2) * 3); g.lineTo(9 + i * 3.4, 15); } g.lineTo(23, 18); g.closePath(); fillStroke(g, '#7cff4f', 1.4); },
+  // Top hat
+  (g) => { rr(g, 7, 1, 13, 15, 1.5); fillStroke(g, '#1b2033', 1.5); g.fillStyle = '#ff4d6d'; g.fillRect(8, 11, 11, 3); rr(g, 2, 15, 23, 4, 2); fillStroke(g, '#1b2033', 1.5); },
+  // Horns
+  (g) => { const horn = (dir: number, x: number) => { g.beginPath(); g.moveTo(x, 18); g.quadraticCurveTo(x + dir * 2, 6, x + dir * 9, 2); g.quadraticCurveTo(x + dir * 5, 10, x + dir * 6, 18); g.closePath(); fillStroke(g, '#f1e3c6', 1.4); }; horn(-1, 9); horn(1, 17); },
+  // Antenna
+  (g) => { g.strokeStyle = OUTLINE; g.lineWidth = 3; g.beginPath(); g.moveTo(13, 19); g.lineTo(15, 6); g.stroke(); g.strokeStyle = '#cfd8ff'; g.lineWidth = 1.4; g.stroke(); g.beginPath(); g.arc(15, 5, 4, 0, Math.PI * 2); fillStroke(g, '#ffd54a', 1.4); g.fillStyle = '#ffffff'; g.fillRect(13.5, 3, 2, 2); },
+  // Halo
+  (g) => { g.beginPath(); g.ellipse(13, 5, 10, 3.2, 0, 0, Math.PI * 2); g.lineWidth = 4.5; g.strokeStyle = OUTLINE; g.stroke(); g.lineWidth = 2.6; g.strokeStyle = '#ffe58a'; g.stroke(); },
+  // Crest
+  (g) => { g.beginPath(); g.moveTo(5, 19); g.quadraticCurveTo(2, 8, 10, 1); g.quadraticCurveTo(10, 8, 14, 9); g.quadraticCurveTo(16, 3, 21, 2); g.quadraticCurveTo(19, 10, 23, 19); g.closePath(); fillStroke(g, '#ff6fd8', 1.4); g.beginPath(); g.moveTo(9, 18); g.quadraticCurveTo(9, 11, 12, 8); g.quadraticCurveTo(14, 13, 19, 18); g.closePath(); g.fillStyle = '#ffd54a'; g.fill(); },
+];
+const EYES_W = 14;
+const EYES_H = 9;
+const EYES: Draw[] = [
+  () => {},
+  // Round specs
+  (g) => { for (const x of [4, 10]) { g.beginPath(); g.arc(x, 4.5, 3, 0, Math.PI * 2); g.fillStyle = 'rgba(191,246,255,0.75)'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = OUTLINE; g.stroke(); } },
+  // Goggles
+  (g) => { rr(g, 0, 2, 14, 6, 3); fillStroke(g, '#ff9f45', 1.5); g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(3, 3.5, 3, 1.5); g.fillRect(9, 3.5, 3, 1.5); },
+  // Cyclops
+  (g) => { rr(g, 1, 1.5, 12, 6, 3); fillStroke(g, '#ff3b5c', 1.5); g.fillStyle = '#ffd1dc'; g.fillRect(4, 3, 6, 1.5); },
+  // Shades
+  (g) => { g.beginPath(); g.moveTo(0, 2); g.lineTo(14, 2); g.lineTo(12, 7.5); g.lineTo(2, 7); g.closePath(); fillStroke(g, '#11141f', 1.4); g.fillStyle = 'rgba(255,255,255,0.7)'; g.fillRect(8, 3, 3, 1.2); },
+  // Star specs
+  (g) => { for (const x of [3.8, 10.2]) { g.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 1.6 : 3.8; const a = -Math.PI / 2 + (i * Math.PI) / 5; g.lineTo(x + Math.cos(a) * r, 4.5 + Math.sin(a) * r); } g.closePath(); fillStroke(g, '#f472b6', 1.2); } },
+  // Laser eye
+  (g) => { rr(g, 0, 2.5, 9, 4, 2); fillStroke(g, '#2a0a12', 1.4); g.fillStyle = '#ff3b5c'; g.fillRect(2, 3.6, 6, 1.8); g.fillStyle = 'rgba(255,59,92,0.55)'; g.fillRect(9, 3.9, 5, 1.2); },
+];
+const SUITS: Draw[] = [
+  () => {},
+  // Stripes
+  (g) => { g.fillStyle = 'rgba(11,16,32,0.32)'; for (let y = 5; y < 24; y += 5) g.fillRect(0, y, 20, 2.2); },
+  // Chevron
+  (g) => { g.beginPath(); g.moveTo(1, 6); g.lineTo(10, 14); g.lineTo(19, 6); g.lineTo(19, 10); g.lineTo(10, 18); g.lineTo(1, 10); g.closePath(); g.fillStyle = 'rgba(255,255,255,0.75)'; g.fill(); },
+  // Camo
+  (g) => { g.fillStyle = 'rgba(30,48,22,0.45)'; for (const [x, y, rx, ry] of [[5, 6, 5, 3], [14, 11, 6, 3.5], [6, 18, 5, 3], [15, 21, 4, 3]]) { g.beginPath(); g.ellipse(x, y, rx, ry, 0.4, 0, Math.PI * 2); g.fill(); } g.fillStyle = 'rgba(120,90,40,0.4)'; g.beginPath(); g.ellipse(11, 4, 4, 2, 0, 0, Math.PI * 2); g.fill(); },
+  // Circuit
+  (g) => { g.strokeStyle = 'rgba(11,16,32,0.55)'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(3, 4); g.lineTo(3, 12); g.lineTo(9, 12); g.lineTo(9, 20); g.moveTo(16, 3); g.lineTo(16, 9); g.lineTo(12, 9); g.moveTo(14, 22); g.lineTo(14, 15); g.stroke(); g.fillStyle = '#22d3ee'; for (const [x, y] of [[3, 4], [9, 20], [12, 9], [14, 15]]) g.fillRect(x - 1.3, y - 1.3, 2.6, 2.6); },
+  // Hazard
+  (g) => { g.fillStyle = '#ffd54a'; g.fillRect(0, 11, 20, 7); g.fillStyle = '#11141f'; for (let x = -6; x < 22; x += 5) { g.beginPath(); g.moveTo(x, 18); g.lineTo(x + 2.5, 18); g.lineTo(x + 9.5, 11); g.lineTo(x + 7, 11); g.closePath(); g.fill(); } },
+  // Gilded
+  (g) => { g.strokeStyle = '#ffd54a'; g.lineWidth = 2; rr(g, 2.5, 2.5, 15, 21, 6.5); g.stroke(); g.fillStyle = '#ffd54a'; g.fillRect(1, 15, 18, 3); g.fillStyle = '#fff1b0'; g.fillRect(8.5, 14.5, 3, 4); },
+  // Starfield
+  (g) => { g.fillStyle = 'rgba(14,18,48,0.82)'; g.fillRect(0, 0, 20, 26); g.fillStyle = '#ffffff'; for (const [x, y, r] of [[4, 5, 1], [13, 4, 0.8], [16, 11, 1.2], [7, 13, 0.7], [11, 19, 1], [4, 21, 0.8], [15, 22, 0.7]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); } g.fillStyle = '#ff6fd8'; g.beginPath(); g.arc(9, 8, 1.4, 0, Math.PI * 2); g.fill(); },
+];
+const BOOTS: Draw[] = [
+  () => {},
+  // Sneakers
+  (g) => { rr(g, 1, 1, 9, 5, 2); fillStroke(g, '#ff4d6d', 1.3); g.fillStyle = '#ffffff'; g.fillRect(1.5, 4.5, 8, 1.6); },
+  // Hi-tops
+  (g) => { rr(g, 1, 0, 8, 7, 2); fillStroke(g, '#2dd4bf', 1.3); g.fillStyle = '#ffffff'; g.fillRect(1.5, 5.4, 7, 1.4); },
+  // Spurs
+  (g) => { rr(g, 1, 0, 8, 6.5, 2); fillStroke(g, '#8b5a2b', 1.3); g.beginPath(); g.arc(1, 4, 1.8, 0, Math.PI * 2); g.fillStyle = '#ffd54a'; g.fill(); },
+  // Gold boots
+  (g) => { rr(g, 1, 0, 8, 7, 2); fillStroke(g, '#ffd54a', 1.3); g.fillStyle = '#fff1b0'; g.fillRect(3, 1.5, 2, 3); },
+  // Jet boots
+  (g) => { rr(g, 1, 0, 8, 6, 2); fillStroke(g, '#56628f', 1.3); g.fillStyle = '#ff9f45'; g.fillRect(2, 5.2, 6, 1.8); },
+];
+const MEDAL_COLORS = ['#d08b57', '#c5cde6', '#ffc94a', '#5ee8d0', '#7fb4ff', '#ff6fd8'];
+const medal = (color: string): Draw => (g) => { g.fillStyle = '#3d8bff'; g.beginPath(); g.moveTo(1.5, 0); g.lineTo(7.5, 0); g.lineTo(6, 4.5); g.lineTo(3, 4.5); g.closePath(); g.fill(); g.beginPath(); g.arc(4.5, 7.5, 3.3, 0, Math.PI * 2); fillStroke(g, color, 1.2); };
+HATS.forEach((draw, i) => i && PARTS.push({ name: `hat${i}`, w: HAT_W, h: HAT_H, draw }));
+EYES.forEach((draw, i) => i && PARTS.push({ name: `eyes${i}`, w: EYES_W, h: EYES_H, draw }));
+SUITS.forEach((draw, i) => i && PARTS.push({ name: `suit${i}`, w: 20, h: 26, draw: (g, w, h) => { rr(g, 1, 1, 18, 24, 8); g.save(); g.clip(); draw(g, w, h); g.restore(); } }));
+BOOTS.forEach((draw, i) => i && PARTS.push({ name: `boot${i}`, w: 10, h: 7, draw }));
+MEDAL_COLORS.forEach((c, i) => PARTS.push({ name: `medal${i + 1}`, w: 9, h: 11, draw: medal(c) }));
+
+/** Draw one atlas part into a 2D context (for DOM previews). */
+export function drawPart(g: CanvasRenderingContext2D, name: string, x: number, y: number, ax = 0.5, ay = 0.5, flipX = false): void {
+  const p = PARTS.find((q) => q.name === name);
+  if (!p) return;
+  g.save();
+  g.translate(x, y);
+  if (flipX) g.scale(-1, 1);
+  g.translate(-p.w * ax, -p.h * ay);
+  p.draw(g, p.w, p.h);
+  g.restore();
+}
 
 function flame(variant: number): Draw {
   return (g, w, h) => {

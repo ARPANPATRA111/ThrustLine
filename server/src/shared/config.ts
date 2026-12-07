@@ -67,8 +67,17 @@ export const DROP_CLEAR_TILES = 8;
 // ---------- Power-ups ----------
 export const SHIELD_MAX = 50;
 export const SHIELD_RESPAWN_SEC = 30;
-/** Railgun shots in an airdrop crate. */
-export const RAIL_SHOTS = 3;
+/** Railgun shots in an airdrop crate (the old crate held 3; clients check this value). */
+export const RAIL_SHOTS = 4;
+/** Rockets: fast, straight, and they burst on the first wall or body they reach. */
+export const ROCKET_SPEED = 1000;
+export const ROCKET_MAX_MS = 2600;
+export const ROCKET_RADIUS = 130;
+/** A rocket to the body is a kill at 100 HP; the splash alone never is. */
+export const ROCKET_DIRECT_DAMAGE = 100;
+export const ROCKET_SPLASH_MAX = 80;
+/** Your own rocket hurts you half as much, so a rocket jump costs something but is worth it. */
+export const ROCKET_SELF_MUL = 0.5;
 export const AIRDROP_FIRST_SEC = 30;
 export const AIRDROP_FIRST_DEV_SEC = 3;
 export const AIRDROP_EVERY_SEC = 60;
@@ -144,6 +153,15 @@ export const QUICK_ROUND_SEC = 180;
 export const QUICK_MAX_HUMANS = 10;
 /** The host's client tops the room up with CPU players to this many. */
 export const QUICK_MIN_PLAYERS = 4;
+
+// ---------- 1v1 duels ----------
+/** A duel round goes to the first player to this many kills (or the leader when time runs out). */
+export const DUEL_KILLS = 5;
+export const DUEL_ROUND_SEC = 180;
+export const DUEL_RESPAWN_SEC = 3;
+/** Test rooms play to fewer kills, like their shorter rounds. */
+export const DUEL_KILLS_DEV = 2;
+export const duelKills = (dev: boolean) => (dev ? DUEL_KILLS_DEV : DUEL_KILLS);
 
 // ---------- Teams ----------
 export const TEAM_NONE = 0;
@@ -377,10 +395,13 @@ export const ERROR_REPORTS_KEPT = 1000;
 // ---------- kill causes (weapon ids 0..6 are reused as causes) ----------
 export const CAUSE_ACID = 10;
 export const CAUSE_IMPACT = 11;
+export const CAUSE_ROCKET = 12;
 
 // ---------- Room-wide announcements (notice_ev.kind) ----------
 export const NOTICE_AIRDROP = 0;
 export const NOTICE_HILL_MOVED = 1;
+/** An airdrop carrying a rocket launcher (NOTICE_AIRDROP carries the railgun). */
+export const NOTICE_AIRDROP_ROCKET = 2;
 
 /** Level 1 needs 0 XP, level 2 needs 100, level 3 needs 400, level 4 needs 900... */
 export function levelOf(xp: number): number {

@@ -12,10 +12,11 @@ import * as C from '@shared/config';
 import { type GameMap, MAP_W, T_ACID, T_SOLID, spawnWorldPos, tileAt } from '@shared/map';
 import { steer } from '@shared/nav';
 import { lineOfSight } from '@shared/raycast';
-import { GRENADES, PRIMARIES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_SMG, W_SNIPER, canThrow, isGun } from '@shared/weapons';
+import { NADE_EMP, PRIMARIES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, W_SMG, W_SNIPER, canThrow, isGun, isPower } from '@shared/weapons';
 import { tables, type DbConnection } from '../module_bindings';
 import type { Player, Pstate } from '../module_bindings/types';
 import { openBotConnection } from '../net/connection';
+import { HOME, type Region } from '../net/regions';
 import { Actor, type ActorInput, type Target, type WorldView, emptyInput } from './actor';
 
 const BOT_NAMES = ['CPU Vex', 'CPU Kestrel', 'CPU Rivet', 'CPU Nova', 'CPU Brick', 'CPU Echo', 'CPU Flux', 'CPU Onyx', 'CPU Talon', 'CPU Jolt', 'CPU Moss', 'CPU Quill'];
@@ -145,7 +146,8 @@ export class BotBrain {
       this.aimNoise += (Math.random() - 0.5) * sk.aimError * 0.6;
       this.aimNoise = Math.max(-sk.aimError * 1.5, Math.min(sk.aimError * 1.5, this.aimNoise * 0.97));
       const focus = Math.max(0.5, 1 - this.seenFor * 0.15);
-      let want = Math.atan2(dy, dx) + this.aimNoise * focus;
+      // Rockets go at the feet, where a miss still splashes.
+      let want = Math.atan2(w === W_ROCKET ? dy + C.PLAYER_H / 2 : dy, dx) + this.aimNoise * focus;
       if (w === W_FRAG || (canThrow(world.mode) && world.mode === C.MODE_BOOM)) want -= Math.min(0.5, dist / 1600); // lob grenades
       inp.aim = turnToward(a.aim, want, sk.turn * DT);
 
@@ -153,6 +155,7 @@ export class BotBrain {
       let ideal = 280;
       if (world.mode === C.MODE_BLADES || w === W_KNIFE) ideal = 10;
       else if (w === W_SNIPER || w === W_RAIL) ideal = 600;
+      else if (w === W_ROCKET) ideal = 420;
       else if (w === 2) ideal = 170;
       else if (w === W_SMG) ideal = 220;
       else if (world.mode === C.MODE_BOOM) ideal = 320;
@@ -177,8 +180,9 @@ export class BotBrain {
       if (this.seenFor > sk.reaction) {
         if (isGun(w)) {
           const def = WEAPONS[w];
-          if (this.burstOn && dist < def.range * 0.85 && aimErr < 0.25) {
-            const left = w === W_RAIL ? a.power : w === W_PISTOL ? a.pistolMag : a.mag;
+          // Point-blank rockets would hurt the bot as much as its target.
+          if (this.burstOn && dist < def.range * 0.85 && aimErr < 0.25 && !(w === W_ROCKET && dist < 150)) {
+            const left = isPower(w) ? a.power : w === W_PISTOL ? a.pistolMag : a.mag;
             if (left === 0 && !world.rules.infiniteAmmo) inp.reload = true;
             else {
               inp.fire = true;
@@ -186,7 +190,7 @@ export class BotBrain {
               inp.firePressed = def.kind === 'auto' || Math.random() < DT * def.rate * 0.8;
             }
           }
-          if (a.mag === 0 && a.reserve === 0 && w !== W_PISTOL && w !== W_RAIL && !world.rules.infiniteAmmo) inp.swap = true;
+          if (a.mag === 0 && a.reserve === 0 && w !== W_PISTOL && !isPower(w) && !world.rules.infiniteAmmo) inp.swap = true;
         } else if (w === W_KNIFE) {
           if (dist < 70 && this.burstOn) inp.firePressed = true;
         } else if (w === W_FRAG && dist < 520 && aimErr < 0.5 && this.burstOn) {
@@ -320,6 +324,8 @@ export class BotManager {
   /** A connection opened ahead of time, so "Add CPU" only has to join the room. */
   private spare: Promise<{ conn: DbConnection; identity: Identity }> | null = null;
   private naming = new Set<string>();
+  /** The server CPU players join: the one hosting this tab's match. */
+  region: () => Region = () => HOME;
 
   get count(): number {
     return this.bots.length + this.adding;
@@ -333,7 +339,7 @@ export class BotManager {
   /** Open the next CPU player's connection now, while nobody is waiting for it. */
   warm(): void {
     if (this.spare) return;
-    const spare = openBotConnection();
+    const spare = openBotConnection(this.region());
     spare.catch(() => { if (this.spare === spare) this.spare = null; });
     this.spare = spare;
   }
@@ -359,7 +365,7 @@ export class BotManager {
     try {
       const spare = this.spare;
       this.spare = null;
-      const { conn, identity } = await (spare ?? openBotConnection()).catch(() => openBotConnection());
+      const { conn, identity } = await (spare ?? openBotConnection(this.region())).catch(() => openBotConnection(this.region()));
       this.warm();
       // A bot only needs its own rows: everything else comes from the host's view of the room.
       conn.subscriptionBuilder().subscribe([
@@ -373,7 +379,7 @@ export class BotManager {
         throw e;
       }
       void conn.reducers.choosePrimary({ weapon: PRIMARIES[Math.floor(Math.random() * PRIMARIES.length)] }).catch(() => {});
-      void conn.reducers.chooseGrenade({ kind: Math.floor(Math.random() * GRENADES.length) }).catch(() => {});
+      void conn.reducers.chooseGrenade({ kind: Math.floor(Math.random() * (NADE_EMP + 1)) }).catch(() => {});
       this.bots.push({ conn, identity, key: identity.toHexString(), actor: new Actor(identity, null), brain: new BotBrain(), name, lastLife: -1, lastRow: null });
     } finally {
       this.adding--;
@@ -405,9 +411,13 @@ export class BotManager {
     for (const bot of this.bots) {
       if (bot.brain.targetKey) this.claims.set(bot.brain.targetKey, (this.claims.get(bot.brain.targetKey) ?? 0) + 1);
     }
-    for (const bot of this.bots) {
+    for (const bot of [...this.bots]) {
       const row: Player | undefined = bot.conn.db.player.identity.find(bot.identity) ?? undefined;
-      if (!row) continue;
+      if (!row) {
+        // The server gave this seat to a person: let the connection go.
+        if (bot.lastRow) this.remove(bot);
+        continue;
+      }
       const ps: Pstate | undefined = bot.conn.db.pstate.identity.find(bot.identity) ?? undefined;
       // Merge the server row only when it changed, so local ammo prediction survives between updates.
       if (row !== bot.lastRow) {
@@ -418,7 +428,7 @@ export class BotManager {
         // Dead: maybe switch primary for the next life.
         bot.lastLife = row.lifeId;
         if (Math.random() < 0.3) void bot.conn.reducers.choosePrimary({ weapon: PRIMARIES[Math.floor(Math.random() * PRIMARIES.length)] }).catch(() => {});
-        if (Math.random() < 0.3) void bot.conn.reducers.chooseGrenade({ kind: Math.floor(Math.random() * GRENADES.length) }).catch(() => {});
+        if (Math.random() < 0.3) void bot.conn.reducers.chooseGrenade({ kind: Math.floor(Math.random() * (NADE_EMP + 1)) }).catch(() => {});
       }
       if (!bot.actor.alive) continue;
       const input = bot.brain.think(bot.actor, world, this.claims);

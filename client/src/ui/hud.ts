@@ -5,7 +5,7 @@ import { WEAPON_DRAW, WEAPON_SIZE } from '../render/atlas';
 import { playerCss } from '../render/soldier';
 import type { Player } from '../module_bindings/types';
 
-export const CAUSE_NAMES: Record<number, string> = { 0: 'pistol', 1: 'AR', 2: 'shotgun', 3: 'sniper', 4: 'knife', 5: 'frag', 6: 'SMG', 7: 'railgun', 10: 'acid', 11: 'impact grenade' };
+export const CAUSE_NAMES: Record<number, string> = { 0: 'pistol', 1: 'AR', 2: 'shotgun', 3: 'sniper', 4: 'knife', 5: 'frag', 6: 'SMG', 7: 'railgun', 8: 'rocket', 10: 'acid', 11: 'impact grenade', 12: 'rocket' };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 

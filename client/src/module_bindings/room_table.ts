@@ -38,4 +38,5 @@ export default __t.row({
   },
   mapId: __t.u8().name("map_id"),
   listed: __t.bool(),
+  duel: __t.bool(),
 });

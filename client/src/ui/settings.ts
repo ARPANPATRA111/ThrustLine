@@ -23,12 +23,14 @@ export interface Settings {
   trail: number;
   /** Finished (or skipped) the first-time training round. */
   trained: boolean;
+  /** Server for new matches: 'auto' (lowest ping) or a region id. */
+  region: string;
 }
 
 const KEY = 'tl:settings';
 
 export function loadSettings(): Settings {
-  const defaults: Settings = { quality: 'auto', showDebug: false, lefty: false, name: '', quickStickers: [0, 1, 2, 3], shake: 1, particles: 1, colorblind: false, primary: 1, nade: 0, keys: {}, trail: 0, trained: false };
+  const defaults: Settings = { quality: 'auto', showDebug: false, lefty: false, name: '', quickStickers: [0, 1, 2, 3], shake: 1, particles: 1, colorblind: false, primary: 1, nade: 0, keys: {}, trail: 0, trained: false, region: 'auto' };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {

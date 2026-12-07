@@ -15,4 +15,5 @@ export default __t.row({
   name: __t.string(),
   rating: __t.u16(),
   ratedRounds: __t.u32().name("rated_rounds"),
+  season: __t.u32(),
 });

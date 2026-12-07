@@ -7,7 +7,7 @@ import * as C from '@shared/config';
 import type { GameMap } from '@shared/map';
 import { type MoveInput, type PlayerBody, applyImpulse, lunge, makeBody, stepPlayer } from '@shared/physics';
 import { castTiles, rayVsBox, lineOfSight } from '@shared/raycast';
-import { GRENADES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, allowedWeapons, canThrow, defaultWeapon, isGun, isPrimary, nadeCooldownSec } from '@shared/weapons';
+import { GRENADES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, allowedWeapons, canThrow, defaultWeapon, isGun, isPower, isPrimary, nadeCooldownSec } from '@shared/weapons';
 import type { DbConnection } from '../module_bindings';
 import type { Player, Pstate } from '../module_bindings/types';
 
@@ -106,8 +106,9 @@ export class Actor {
   pistolMag = 12;
   reserve = 0;
   grenades = 0;
-  /** Railgun shots left from an airdrop. */
+  /** Shots left in the airdrop weapon `powerWeapon`. */
   power = 0;
+  powerWeapon = W_RAIL;
   /** Grenade type carried this life. */
   nade = 0;
   /** Until when (server clock, ms) an EMP has the jetpack offline. */
@@ -173,9 +174,10 @@ export class Actor {
     this.grenades = row.grenades;
     this.nade = row.nade;
     this.empUntilMs = Number(row.empUntilMicros) / 1000;
-    // A crate was just opened: the server has already put the railgun in our hands.
-    if (row.alive && row.power === C.RAIL_SHOTS && this.power < C.RAIL_SHOTS) this.weapon = W_RAIL;
+    // A crate was just opened: the server has already put its weapon in our hands.
+    if (row.alive && row.power > 0 && this.power === 0) this.weapon = row.powerWeapon;
     this.power = row.power;
+    this.powerWeapon = row.powerWeapon;
     this.reloadUntilMs = Number(row.reloadUntilMicros) / 1000;
     if (snapped === 'respawn') this.weapon = row.weapon;
     return snapped;
@@ -219,8 +221,8 @@ export class Actor {
       const def = WEAPONS[w];
       const trigger = def.kind === 'auto' ? input.fire : input.firePressed;
       if (trigger && now - this.lastShotMs[w] >= 1000 / def.rate && !this.reloading) {
-        const left = w === W_RAIL ? this.power : w === W_PISTOL ? this.pistolMag : this.mag;
-        if (left > 0 || (world.rules.infiniteAmmo && w !== W_RAIL)) this.fire(def.id, world, now);
+        const left = isPower(w) ? this.power : w === W_PISTOL ? this.pistolMag : this.mag;
+        if (left > 0 || (world.rules.infiniteAmmo && !isPower(w))) this.fire(def.id, world, now);
         else if (input.firePressed) {
           this.fx?.empty();
           if (!world.rules.infiniteAmmo) this.requestReload();
@@ -238,7 +240,7 @@ export class Actor {
   }
 
   private swapWeapon(mode: number): void {
-    const list = allowedWeapons(mode, this.primary, this.power).filter((x) => mode !== C.MODE_ARMS || x !== W_KNIFE);
+    const list = allowedWeapons(mode, this.primary, this.power, this.powerWeapon).filter((x) => mode !== C.MODE_ARMS || x !== W_KNIFE);
     if (list.length < 2) return;
     const i = list.indexOf(this.weapon);
     this.weapon = list[(i + 1) % list.length];
@@ -248,7 +250,7 @@ export class Actor {
 
   private requestReload(): void {
     const w = this.weapon;
-    if (!isGun(w) || w === W_RAIL || this.reloading) return;
+    if (!isGun(w) || isPower(w) || this.reloading) return;
     const def = WEAPONS[w];
     if (w === W_PISTOL ? this.pistolMag >= def.mag : this.mag >= def.mag || this.reserve <= 0) return;
     this.wantReload = true;
@@ -275,7 +277,7 @@ export class Actor {
   private fire(wid: number, world: WorldView, now: number): void {
     const def = WEAPONS[wid];
     this.lastShotMs[wid] = now;
-    if (wid === W_RAIL) this.power = Math.max(0, this.power - 1);
+    if (isPower(wid)) this.power = Math.max(0, this.power - 1);
     else if (!world.rules.infiniteAmmo) {
       if (wid === W_PISTOL) this.pistolMag--;
       else this.mag--;
@@ -343,7 +345,7 @@ export class Actor {
     if (def.recoil > 0) applyImpulse(this.body, -Math.cos(this.aim) * def.recoil, -Math.sin(this.aim) * def.recoil);
     this.fx?.shot(wid, startX, startY, ends, wallHits, this.colorIdx);
     this.fx?.shake(def.shake);
-    if (wid === W_RAIL && this.power === 0) this.weapon = defaultWeapon(world.mode, this.primary);
+    if (isPower(wid) && this.power === 0) this.weapon = defaultWeapon(world.mode, this.primary);
     this.markActive();
   }
 

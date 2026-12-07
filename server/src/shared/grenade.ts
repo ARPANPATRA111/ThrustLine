@@ -60,11 +60,11 @@ function landsOnOneWay(map: GameMap, x: number, oldBottom: number, newBottom: nu
  * grenade drifts where it was thrown and slows to a stop in mid-air (still bouncing off surfaces).
  * Returns true if the grenade touched a wall, floor or ceiling during this step.
  */
-export function stepGrenade(map: GameMap, g: GrenadeState, zeroG = false): boolean {
+export function stepGrenade(map: GameMap, g: GrenadeState, zeroG = false, drag = GRENADE_ZEROG_DRAG): boolean {
   let touched = false;
   if (zeroG) {
-    g.vx *= GRENADE_ZEROG_DRAG;
-    g.vy *= GRENADE_ZEROG_DRAG;
+    g.vx *= drag;
+    g.vy *= drag;
   } else {
     g.vy += GRAVITY * DT;
     if (g.vy > MAX_FALL) g.vy = MAX_FALL;
@@ -123,12 +123,13 @@ export function simulateGrenade(
   ticks: number,
   out: GrenadeState,
   zeroG = false,
+  drag = GRENADE_ZEROG_DRAG,
 ): GrenadeState {
   out.x = x0;
   out.y = y0;
   out.vx = vx0;
   out.vy = vy0;
-  for (let i = 0; i < ticks; i++) stepGrenade(map, out, zeroG);
+  for (let i = 0; i < ticks; i++) stepGrenade(map, out, zeroG, drag);
   return out;
 }
 
@@ -136,9 +137,9 @@ export function simulateGrenade(
  * The tick an impact grenade first touches the map, or `maxTicks` if it never does. Pure flight, so
  * client and server agree and the fuse stored on the row is simply this time.
  */
-export function firstTouchTick(map: GameMap, x0: number, y0: number, vx0: number, vy0: number, maxTicks: number, zeroG = false): number {
+export function firstTouchTick(map: GameMap, x0: number, y0: number, vx0: number, vy0: number, maxTicks: number, zeroG = false, drag = GRENADE_ZEROG_DRAG): number {
   const g: GrenadeState = { x: x0, y: y0, vx: vx0, vy: vy0 };
-  for (let i = 1; i <= maxTicks; i++) if (stepGrenade(map, g, zeroG)) return i;
+  for (let i = 1; i <= maxTicks; i++) if (stepGrenade(map, g, zeroG, drag)) return i;
   return maxTicks;
 }
 
@@ -153,6 +154,8 @@ export interface GrenadeFlight {
   vx0: number;
   vy0: number;
   zeroG: boolean;
+  /** Velocity kept per tick when floating (rockets keep all of it). */
+  drag?: number;
 }
 
 /**
@@ -167,7 +170,7 @@ export function bodyContact(map: GameMap, f: GrenadeFlight, lastTick: number, fr
   const reachX = PLAYER_W / 2 + R + IMPACT_HIT_PAD;
   const pad = R + IMPACT_HIT_PAD;
   for (let i = 1; i <= last; i++) {
-    stepGrenade(map, g, f.zeroG);
+    stepGrenade(map, g, f.zeroG, f.drag ?? GRENADE_ZEROG_DRAG);
     if (i < first) continue;
     const k = last > first ? (i - first) / (last - first) : 1;
     const bx = from.x + (to.x - from.x) * k;
@@ -186,13 +189,13 @@ export function fuseTicks(fuseMs: number): number {
  * Pre-compute the whole flight as [x0,y0,x1,y1,...] so the client can draw each frame with a
  * lookup instead of re-simulating (no per-frame work or allocation).
  */
-export function grenadePath(map: GameMap, x0: number, y0: number, vx0: number, vy0: number, ticks: number, zeroG = false): Float32Array {
+export function grenadePath(map: GameMap, x0: number, y0: number, vx0: number, vy0: number, ticks: number, zeroG = false, drag = GRENADE_ZEROG_DRAG): Float32Array {
   const path = new Float32Array((ticks + 1) * 2);
   const g: GrenadeState = { x: x0, y: y0, vx: vx0, vy: vy0 };
   path[0] = g.x;
   path[1] = g.y;
   for (let i = 1; i <= ticks; i++) {
-    stepGrenade(map, g, zeroG);
+    stepGrenade(map, g, zeroG, drag);
     path[i * 2] = g.x;
     path[i * 2 + 1] = g.y;
   }

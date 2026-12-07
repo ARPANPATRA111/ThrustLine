@@ -26,4 +26,7 @@ export default __t.row({
   ratedRounds: __t.u32().name("rated_rounds"),
   peakRating: __t.f32().name("peak_rating"),
   abandons: __t.u32(),
+  look: __t.u32(),
+  rankSeason: __t.u32().name("rank_season"),
+  seasonPeak: __t.f32().name("season_peak"),
 });

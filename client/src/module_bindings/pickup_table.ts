@@ -17,4 +17,5 @@ export default __t.row({
   tx: __t.u16(),
   ty: __t.u16(),
   availableAtMicros: __t.i64().name("available_at_micros"),
+  content: __t.u8(),
 });
