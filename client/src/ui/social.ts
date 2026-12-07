@@ -104,7 +104,7 @@ export class Social {
     document.querySelectorAll<HTMLButtonElement>('#profile-tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     document.querySelectorAll<HTMLElement>('[data-pbody]').forEach((el) => el.classList.toggle('hidden', el.dataset.pbody !== tab));
     if (tab === 'daily') this.renderDaily();
-    if (tab === 'trails') this.renderTrails();
+    if (tab === 'locker') this.renderTrails();
     if (tab === 'friends') this.renderFriends();
     if (tab === 'devices') this.renderDevices();
   }

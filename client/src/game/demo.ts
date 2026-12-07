@@ -1,5 +1,6 @@
 // The match behind the menus: CPU pilots fighting on this device only, with no server.
 // It reuses the real physics, weapons and bot brains, so what plays here is how the game plays.
+import { WEARABLES, packLook } from '@shared/cosmetics';
 import { Container, Sprite, type Texture } from 'pixi.js';
 import { Identity } from 'spacetimedb';
 import * as C from '@shared/config';
@@ -120,6 +121,8 @@ export class DemoMatch implements WorldView {
       actor.team = this.opts.teams ? 1 + (i % 2) : 0;
       const view = new SoldierView(this.tex, randomCallsign(), i);
       view.setColor(i, actor.team, false);
+      // The pilots behind the menus show off what can be unlocked.
+      view.setLook(packLook(WEARABLES.map((slot) => (Math.random() < 0.6 ? Math.floor(Math.random() * slot.length) : 0))));
       this.pilotLayer.addChild(view.root);
       const sticker = new Sprite(stickerTextures()[0]);
       sticker.anchor.set(0.5, 1);

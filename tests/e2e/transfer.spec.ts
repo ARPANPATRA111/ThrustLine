@@ -11,7 +11,7 @@ test.afterEach(async () => {
 test.skip(!!process.env.BASE_URL?.startsWith('https'), 'local only');
 test.setTimeout(60_000);
 
-const sql = (query: string) => execFileSync('spacetime', ['sql', 'thrustline-dev', '--server', 'local', '--yes', query], { encoding: 'utf8' });
+const sql = (query: string) => execFileSync('spacetime', ['sql', 'thrustline-dev', '--server', process.env.STDB_SERVER ?? 'local', '--yes', query], { encoding: 'utf8' });
 
 async function visit(browser: Browser, key: string): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });

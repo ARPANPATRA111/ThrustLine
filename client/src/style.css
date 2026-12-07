@@ -744,3 +744,18 @@ kbd.wide { min-width: 110px; }
 
 .menu-card .warn { color: #ffb35c; margin: 0; text-align: center; }
 .spec-bar i { font-style: normal; font-size: 12px; color: var(--muted); min-height: 14px; }
+
+.locker { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: start; }
+.locker-preview { width: 132px; height: 168px; border-radius: 14px; background: radial-gradient(circle at 50% 70%, rgba(34, 211, 238, 0.14), transparent 70%), rgba(255, 255, 255, 0.03); border: 1px solid var(--line); }
+.locker-side { display: grid; gap: 10px; min-width: 0; }
+#locker-slots { margin: 0; }
+#locker-slots .chip { font: inherit; font-size: 12px; font-weight: 700; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+#locker-slots .chip.on { color: var(--ink); border-color: var(--gold); background: rgba(255, 213, 74, 0.08); }
+.trail.item img { height: 30px; image-rendering: auto; }
+.trail.item .bare { width: 30px; height: 30px; border-radius: 50%; border: 2px dashed var(--line); }
+.trophy-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.trophy-list li { font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); }
+@media (max-height: 520px) {
+  .locker-preview { width: 96px; height: 122px; }
+  .trail.item img { height: 22px; }
+}

@@ -351,6 +351,7 @@ export const Player = __t.object("Player", {
   trail: __t.u8(),
   rating: __t.u16(),
   powerWeapon: __t.u8(),
+  look: __t.u32(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -403,6 +404,9 @@ export const Profile = __t.object("Profile", {
   ratedRounds: __t.u32(),
   peakRating: __t.f32(),
   abandons: __t.u32(),
+  look: __t.u32(),
+  rankSeason: __t.u32(),
+  seasonPeak: __t.f32(),
 });
 export type Profile = __Infer<typeof Profile>;
 
@@ -427,6 +431,7 @@ export const RatingBoard = __t.object("RatingBoard", {
   name: __t.string(),
   rating: __t.u16(),
   ratedRounds: __t.u32(),
+  season: __t.u32(),
 });
 export type RatingBoard = __Infer<typeof RatingBoard>;
 
@@ -574,4 +579,13 @@ export const TransferKey = __t.object("TransferKey", {
   key: __t.string(),
 });
 export type TransferKey = __Infer<typeof TransferKey>;
+
+export const Trophy = __t.object("Trophy", {
+  id: __t.u64(),
+  owner: __t.identity(),
+  season: __t.u32(),
+  tier: __t.u8(),
+  rating: __t.u16(),
+});
+export type Trophy = __Infer<typeof Trophy>;
 

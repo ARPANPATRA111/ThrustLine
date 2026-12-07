@@ -9,8 +9,8 @@ import { Application } from 'pixi.js';
 import * as C from '@shared/config';
 import { MAP_NAMES } from '@shared/map';
 import { GRENADES, PRIMARIES, WEAPONS, effectiveNade, nadeOptions } from '@shared/weapons';
-import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, placed, tierOf } from '@shared/rating';
-import type { Player, Profile, RatingBoard, Room, SeasonBoard } from './module_bindings/types';
+import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, TIERS, placed, tierOf } from '@shared/rating';
+import type { Player, Profile, RatingBoard, Room, SeasonBoard, Trophy } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
 import { TimeSync } from './net/timesync';
 import { buildAtlas } from './render/atlas';
@@ -30,6 +30,7 @@ import { installGuards, reportError, resetFatal, setErrorSink } from './ui/guard
 import { Social } from './ui/social';
 import { OBJECTIVE_NAMES, RoomBrowser } from './ui/rooms';
 import { rankText, tierTag } from './ui/rank';
+import { Locker } from './ui/locker';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -256,6 +257,21 @@ async function boot(): Promise<void> {
     rating: () => myRating,
     click: () => audio.play('click'),
   });
+  let trophies: Trophy[] = [];
+  const locker = new Locker({
+    icon: (name) => atlas.iconURL(name, 3),
+    record: () => (myProfile ? { ...myProfile, bestMedal: trophies.reduce((m, t) => Math.max(m, t.tier), -1) } : null),
+    look: () => myProfile?.look ?? 0,
+    color: () => '#22D3EE',
+    wear: (look) => {
+      if (!myProfile) { toast('Finish a round first: there is nothing to wear yet'); return; }
+      void call(net.conn?.reducers.setLook({ look }));
+    },
+    click: () => audio.play('click'),
+  });
+  $('profile-tabs').addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest<HTMLElement>('[data-tab]')?.dataset.tab === 'locker') locker.render();
+  });
   $('train-hint').classList.toggle('hidden', settings.trained);
   // The first unexpected error of each kind reaches the moderators too (see the privacy policy).
   setErrorSink((place, message) => void net.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
@@ -267,6 +283,7 @@ async function boot(): Promise<void> {
   function renderProfile(p: Profile): void {
     myProfile = p;
     myRating = placed(p.ratedRounds) ? Math.round(p.rating) : 0;
+    if (!$('locker-items').closest('.tab-body')?.classList.contains('hidden')) locker.render();
     const rank = $('pf-rank');
     rank.textContent = rankText(p.rating, p.ratedRounds);
     rank.style.color = myRating ? tierOf(myRating).color : '';
@@ -294,7 +311,14 @@ async function boot(): Promise<void> {
       const t = tierOf(p.rating);
       $('rank-card').innerHTML = `<b style="color:${t.color}">${t.name}</b><span class="rank-num">${Math.round(p.rating)}</span><small>Best ${Math.round(p.peakRating)} · ${p.ratedRounds} rated rounds${p.abandons ? ` · left ${p.abandons}` : ''}</small>`;
     }
-    const rows = [...ladderRows].sort((a, b) => b.rating - a.rating);
+    const season = C.seasonOf(Date.now());
+    const next = new Date(Date.UTC(Math.floor(season / 12), (season % 12) + 1, 1));
+    const days = Math.max(1, Math.ceil((next.getTime() - Date.now()) / 86_400_000));
+    $('season-left').textContent = `Season ${C.seasonName(season)} ends in ${days} ${days === 1 ? 'day' : 'days'}. Your best rank this season earns its medal, then ratings ease halfway back to 1000.`;
+    const past = [...trophies].sort((a, b) => b.season - a.season);
+    $('trophy-list').classList.toggle('hidden', past.length === 0);
+    $('trophy-list').innerHTML = past.map((t) => `<li style="color:${TIERS[t.tier]?.color ?? 'inherit'}">${C.seasonName(t.season)} · ${TIERS[t.tier]?.name ?? ''} ${t.rating}</li>`).join('');
+    const rows = [...ladderRows].filter((r) => r.season === season).sort((a, b) => b.rating - a.rating);
     $('ladder-empty').classList.toggle('hidden', rows.length > 0);
     $('ladder-table').classList.toggle('hidden', rows.length === 0);
     $('ladder-body').innerHTML = rows.map((r, i) => {
@@ -343,6 +367,15 @@ async function boot(): Promise<void> {
     invite: (e) => social.onInvite(e),
     friends: (rows) => { social.setFriends(rows); queueRoute(); },
     challenge: (c, old) => social.onChallenge(c, old),
+    trophies: (rows, fresh) => {
+      trophies = rows;
+      if (fresh) {
+        audio.play('sting', 0.6);
+        toast(`Season ${C.seasonName(fresh.season)} finished in ${TIERS[fresh.tier]?.name}: ${TIERS[fresh.tier]?.name} medal unlocked`, 'info');
+      }
+      renderRanked();
+      if (!$('locker-items').closest('.tab-body')?.classList.contains('hidden')) locker.render();
+    },
     owner: () => {
       // Linked or unlinked: the level, stickers and trails now follow another profile.
       const pf = net.owner ? net.conn?.db.profile.identity.find(net.owner) : undefined;

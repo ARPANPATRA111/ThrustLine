@@ -9,6 +9,7 @@ import { SUSPECT_LIMIT, banMinutes, banText, decayScore, strikeWeight } from './
 import { CHALLENGES, type RoundStats, advance, dailyChallenges, dayOf } from './shared/challenges';
 import * as C from './shared/config';
 import * as R from './shared/rating';
+import { type Record_, allowedLook, seasonReset } from './shared/cosmetics';
 import { MAPS, MAP_H, MAP_W, inZone, PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_HEALTH, PICKUP_SHIELD, T_ACID, T_SOLID, boxTouchesTile, movesAround, restingY, spawnWorldPos, type TilePos } from './shared/map';
 import { GRENADES, NADE_EMP, NADE_IMPACT, NADE_ROCKET, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, PRIMARIES, allowedWeapons, burstsOnContact, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, flightDrag, grenadeDamage, isCarriedNade, isGun, isPower, isPrimary, nadeCooldownSec, nadeOptions, pickupActive, powerOptions } from './shared/weapons';
 import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, stepGrenade, ticksToFuseMs } from './shared/grenade';
@@ -141,6 +142,8 @@ const player = table(
     rating: t.u16().default(0),
     /** Which airdrop weapon `power` counts shots for. */
     powerWeapon: t.u8().default(W_RAIL),
+    /** What this pilot wears (see shared/cosmetics.ts). */
+    look: t.u32().default(0),
   },
 );
 
@@ -427,6 +430,24 @@ const profile = table(
     peakRating: t.f32().default(R.RATING_START),
     /** Rated rounds left early, each counted as a loss. */
     abandons: t.u32().default(0),
+    /** Chosen wearables, packed (see shared/cosmetics.ts). */
+    look: t.u32().default(0),
+    /** The ranked season (C.seasonOf) the rating belongs to; 0 before the first. */
+    rankSeason: t.u32().default(0),
+    /** Highest placed rating this ranked season, which decides its medal. */
+    seasonPeak: t.f32().default(0),
+  },
+);
+
+/** How each player finished each ranked season. Public: the profile shows its own history. */
+const trophy = table(
+  { name: 'trophy', public: true },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    owner: t.identity().index('btree'),
+    season: t.u32(),
+    tier: t.u8(),
+    rating: t.u16(),
   },
 );
 
@@ -438,6 +459,7 @@ const ratingBoard = table(
     name: t.string(),
     rating: t.u16(),
     ratedRounds: t.u32(),
+    season: t.u32().default(0),
   },
 );
 
@@ -694,6 +716,7 @@ const spacetimedb = schema({
   profile,
   seasonBoard,
   ratingBoard,
+  trophy,
   roomListing,
   transferKey,
   legacyProfile,
@@ -1180,6 +1203,7 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     trail: 0,
     rating: isBot ? 0 : shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))),
     powerWeapon: W_RAIL,
+    look: isBot ? 0 : lookOf(ctx, ownerOf(ctx, ctx.sender)),
   });
   ctx.db.pstate.insert({ identity: ctx.sender, roomId: r.id, x: start.x, y: start.y, vx: 0, vy: 0, aim: 0, flags: 0, weapon: 0, seq: 0, serverMicros: now, sentMs: nowMs(ctx) });
   ctx.db.pmeta.insert({
@@ -2369,11 +2393,11 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
     const owner = ownerOf(ctx, p.identity);
     const gain = C.roundXp(p.kills, won) + advanceChallenges(ctx, owner, { kills: p.kills, deaths: p.deaths, score: p.score, won });
     const old = ctx.db.profile.identity.find(owner);
-    const base = old ?? newProfile(ctx, owner, p.name);
+    const base = rollSeason(ctx, old ?? newProfile(ctx, owner, p.name));
     const change = ratingChanges.get(owner.toHexString());
     ratingChanges.delete(owner.toHexString());
     const rating = change === undefined ? base.rating : R.applyChange(base.rating, change);
-    const next: ProfileRow = {
+    const next: ProfileRow = withPeak({
       ...base,
       name: p.name,
       xp: base.xp + gain,
@@ -2387,8 +2411,7 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
       lastPlayed: ctx.timestamp,
       rating,
       ratedRounds: base.ratedRounds + (change === undefined ? 0 : 1),
-      peakRating: Math.max(base.peakRating, rating),
-    };
+    });
     if (old) ctx.db.profile.identity.update(next);
     else ctx.db.profile.insert(next);
     if (contested) postToBoard(ctx, next);
@@ -2404,7 +2427,41 @@ function newProfile(ctx: Ctx, owner: Identity, name: string): ProfileRow {
   return {
     identity: owner, name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season: C.seasonOf(nowMs(ctx)), seasonScore: 0,
     lastPlayed: ctx.timestamp, rating: R.RATING_START, ratedRounds: 0, peakRating: R.RATING_START, abandons: 0,
+    look: 0, rankSeason: C.seasonOf(nowMs(ctx)), seasonPeak: 0,
   };
+}
+
+/** What unlocks care about: the profile plus the best season medal. */
+function recordOf(ctx: Ctx, pf: ProfileRow): Record_ {
+  let bestMedal = -1;
+  for (const tr of ctx.db.trophy.owner.filter(pf.identity)) bestMedal = Math.max(bestMedal, tr.tier);
+  return { xp: pf.xp, wins: pf.wins, kills: pf.kills, peakRating: pf.peakRating, ratedRounds: pf.ratedRounds, bestMedal };
+}
+
+function lookOf(ctx: Ctx, owner: Identity): number {
+  const pf = ctx.db.profile.identity.find(owner);
+  return pf ? allowedLook(pf.look, recordOf(ctx, pf)) : 0;
+}
+
+/**
+ * A new month is a new ranked season: the last one's best rank becomes a medal, and the rating
+ * eases halfway back to the start so everyone has a climb ahead of them.
+ */
+function rollSeason(ctx: Ctx, pf: ProfileRow): ProfileRow {
+  const season = C.seasonOf(nowMs(ctx));
+  if (pf.rankSeason === season) return pf;
+  const placed = R.placed(pf.ratedRounds);
+  if (pf.rankSeason === 0) return { ...pf, rankSeason: season, seasonPeak: placed ? pf.rating : 0 };
+  if (placed && pf.seasonPeak > 0) {
+    ctx.db.trophy.insert({ id: 0n, owner: pf.identity, season: pf.rankSeason, tier: R.TIERS.indexOf(R.tierOf(pf.seasonPeak)), rating: Math.round(pf.seasonPeak) });
+  }
+  const rating = placed ? seasonReset(pf.rating, R.RATING_START) : pf.rating;
+  return { ...pf, rankSeason: season, rating, seasonPeak: placed ? rating : 0 };
+}
+
+/** The season's high mark, counted once placed. */
+function withPeak(pf: ProfileRow): ProfileRow {
+  return R.placed(pf.ratedRounds) ? { ...pf, seasonPeak: Math.max(pf.seasonPeak, pf.rating), peakRating: Math.max(pf.peakRating, pf.rating) } : pf;
 }
 
 /**
@@ -2428,9 +2485,9 @@ function penalizeLeaver(ctx: Ctx, identity: Identity): void {
     .map(ratingOf);
   if (opponents.length === 0) return;
   const old = ctx.db.profile.identity.find(owner);
-  const base = old ?? newProfile(ctx, owner, p.name);
+  const base = rollSeason(ctx, old ?? newProfile(ctx, owner, p.name));
   const rating = R.applyChange(base.rating, R.leaverChange(base, opponents));
-  const next: ProfileRow = { ...base, rating, ratedRounds: base.ratedRounds + 1, abandons: base.abandons + 1, lastPlayed: ctx.timestamp };
+  const next = withPeak({ ...base, rating, ratedRounds: base.ratedRounds + 1, abandons: base.abandons + 1, lastPlayed: ctx.timestamp });
   if (old) ctx.db.profile.identity.update(next);
   else ctx.db.profile.insert(next);
   postRating(ctx, next);
@@ -2483,7 +2540,8 @@ function roundRatings(ctx: Ctx, r: RoomRow, humans: PlayerRow[], winningTeam: nu
 /** Keep the rating board to the highest ratings among placed players. */
 function postRating(ctx: Ctx, pr: ProfileRow): void {
   if (!R.placed(pr.ratedRounds)) return;
-  const entry = { identity: pr.identity, name: pr.name, rating: Math.round(pr.rating), ratedRounds: pr.ratedRounds };
+  for (const row of [...ctx.db.ratingBoard.iter()]) if (row.season !== pr.rankSeason) ctx.db.ratingBoard.identity.delete(row.identity);
+  const entry = { identity: pr.identity, name: pr.name, rating: Math.round(pr.rating), ratedRounds: pr.ratedRounds, season: pr.rankSeason };
   if (ctx.db.ratingBoard.identity.find(pr.identity)) ctx.db.ratingBoard.identity.update(entry);
   else ctx.db.ratingBoard.insert(entry);
   const rows = [...ctx.db.ratingBoard.iter()].sort((a, b) => b.rating - a.rating);
@@ -2541,6 +2599,9 @@ export const registerTransfer = spacetimedb.reducer({ key: t.string() }, (ctx, {
       ratedRounds: mine?.ratedRounds ?? 0,
       peakRating: mine?.peakRating ?? R.RATING_START,
       abandons: mine?.abandons ?? 0,
+      look: mine?.look ?? 0,
+      rankSeason: mine?.rankSeason ?? 0,
+      seasonPeak: mine?.seasonPeak ?? 0,
     };
     if (mine) ctx.db.profile.identity.update(merged);
     else ctx.db.profile.insert(merged);
@@ -2819,6 +2880,27 @@ export const quickChat = spacetimedb.reducer({ line: t.u8() }, (ctx, { line }) =
   ctx.db.chatEv.insert({ roomId: r.id, identity: p.identity, line, team: r.teams ? p.team : C.TEAM_NONE });
 });
 
+/** Wear these pieces (each must be unlocked). The room sees the change at once. */
+export const setLook = spacetimedb.reducer({ look: t.u32() }, (ctx, { look }) => {
+  const owner = ownerOf(ctx, ctx.sender);
+  const pf = ctx.db.profile.identity.find(owner);
+  if (!pf) throw new SenderError('Finish a round first: there is nothing to wear yet');
+  if (allowedLook(look, recordOf(ctx, pf)) !== look) throw new SenderError('That piece is still locked');
+  if (pf.look !== look) ctx.db.profile.identity.update({ ...pf, look });
+  const p = ctx.db.player.identity.find(ctx.sender);
+  if (p && p.look !== look) ctx.db.player.identity.update({ ...p, look });
+});
+
+/** Called on connecting: settles a ranked season that ended while this player was away. */
+export const checkSeason = spacetimedb.reducer({}, (ctx) => {
+  const pf = ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender));
+  if (!pf) return;
+  const next = rollSeason(ctx, pf);
+  if (next === pf) return;
+  ctx.db.profile.identity.update(next);
+  postRating(ctx, next);
+});
+
 export const setTrail = spacetimedb.reducer({ trail: t.u8() }, (ctx, { trail }) => {
   const want = C.TRAILS[trail];
   if (!want) throw new SenderError('Unknown trail');
@@ -2918,6 +3000,8 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
       ratedRounds: rated.ratedRounds,
       peakRating: Math.max(theirs.peakRating, mine.peakRating),
       abandons: rated.abandons,
+      rankSeason: rated.rankSeason,
+      seasonPeak: rated.seasonPeak,
       xp: theirs.xp + mine.xp,
       kills: theirs.kills + mine.kills,
       deaths: theirs.deaths + mine.deaths,
@@ -2935,6 +3019,7 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
     postRating(ctx, merged);
   }
   for (const f of [...ctx.db.friend.owner.filter(ctx.sender)]) ctx.db.friend.id.update({ ...f, owner });
+  for (const tr of [...ctx.db.trophy.owner.filter(ctx.sender)]) ctx.db.trophy.id.update({ ...tr, owner });
   ctx.db.challenge.owner.delete(ctx.sender);
   ctx.db.linkCode.owner.delete(ctx.sender);
   // Devices that were linked to this one follow it.

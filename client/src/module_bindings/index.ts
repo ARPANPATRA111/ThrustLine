@@ -36,6 +36,7 @@ import {
 // Import all reducer arg schemas
 import AddFriendReducer from "./add_friend_reducer";
 import BackToLobbyReducer from "./back_to_lobby_reducer";
+import CheckSeasonReducer from "./check_season_reducer";
 import ChooseGrenadeReducer from "./choose_grenade_reducer";
 import ChoosePrimaryReducer from "./choose_primary_reducer";
 import CreateRoomReducer from "./create_room_reducer";
@@ -56,6 +57,7 @@ import RemoveFriendReducer from "./remove_friend_reducer";
 import ReportErrorReducer from "./report_error_reducer";
 import ReportPlayerReducer from "./report_player_reducer";
 import SetLinkCodeReducer from "./set_link_code_reducer";
+import SetLookReducer from "./set_look_reducer";
 import SetRoomListedReducer from "./set_room_listed_reducer";
 import SetTrailReducer from "./set_trail_reducer";
 import StartRoundReducer from "./start_round_reducer";
@@ -94,6 +96,7 @@ import RoomRow from "./room_table";
 import RoomListingRow from "./room_listing_table";
 import SeasonBoardRow from "./season_board_table";
 import ShotEvRow from "./shot_ev_table";
+import TrophyRow from "./trophy_table";
 
 /** Type-only namespace exports for generated type groups. */
 
@@ -377,12 +380,27 @@ const tablesSchema = __schema({
     ],
     event: true,
   }, ShotEvRow),
+  trophy: __table({
+    name: 'trophy',
+    indexes: [
+      { accessor: 'id', name: 'trophy_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+      { accessor: 'owner', name: 'trophy_owner_idx_btree', algorithm: 'btree', columns: [
+        'owner',
+      ] },
+    ],
+    constraints: [
+      { name: 'trophy_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, TrophyRow),
 });
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
   __reducerSchema("add_friend", AddFriendReducer),
   __reducerSchema("back_to_lobby", BackToLobbyReducer),
+  __reducerSchema("check_season", CheckSeasonReducer),
   __reducerSchema("choose_grenade", ChooseGrenadeReducer),
   __reducerSchema("choose_primary", ChoosePrimaryReducer),
   __reducerSchema("create_room", CreateRoomReducer),
@@ -403,6 +421,7 @@ const reducersSchema = __reducers(
   __reducerSchema("report_error", ReportErrorReducer),
   __reducerSchema("report_player", ReportPlayerReducer),
   __reducerSchema("set_link_code", SetLinkCodeReducer),
+  __reducerSchema("set_look", SetLookReducer),
   __reducerSchema("set_room_listed", SetRoomListedReducer),
   __reducerSchema("set_trail", SetTrailReducer),
   __reducerSchema("start_round", StartRoundReducer),

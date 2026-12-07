@@ -3,7 +3,7 @@
 import type { Identity } from 'spacetimedb';
 import { DbConnection, tables, type EventContext, type SubscriptionHandle } from '../module_bindings';
 import type {
-  BoomEv, Challenge, ChatEv, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, RatingBoard, Room, RoomListing, SeasonBoard, ShotEv,
+  BoomEv, Challenge, ChatEv, Trophy, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, RatingBoard, Room, RoomListing, SeasonBoard, ShotEv,
 } from '../module_bindings/types';
 import { guard } from '../ui/guard';
 
@@ -54,6 +54,8 @@ export interface NetHandlers {
   invite?: (e: InviteEv) => void;
   friends?: (rows: Friend[]) => void;
   challenge?: (c: Challenge, old: Challenge | undefined) => void;
+  /** This player's finished ranked seasons; `fresh` marks one just awarded. */
+  trophies?: (rows: Trophy[], fresh: Trophy | null) => void;
   /** This device started (or stopped) playing with another device's progress. */
   owner?: () => void;
   state?: (s: ConnState) => void;
@@ -79,6 +81,8 @@ export class Net {
   /** True when this tab owns the saved identity, so its token should outlive the tab. */
   private ownsSaved = false;
   private ownerChecked = false;
+  /** Trophies that arrive after the first load are new ones, worth announcing. */
+  private trophiesLoaded = false;
 
   get myKey(): string {
     return this.identity ? this.identity.toHexString() : '';
@@ -222,6 +226,10 @@ export class Net {
     db.friend.onDelete(friends);
     db.challenge.onInsert((_c: EventContext, c) => h().challenge?.(c, undefined));
     db.challenge.onUpdate((_c: EventContext, o, c) => h().challenge?.(c, o));
+    const mine = () => [...db.trophy.iter()].filter((t) => this.owner && t.owner.isEqual(this.owner));
+    db.trophy.onInsert((_c: EventContext, t) => h().trophies?.(mine(), this.trophiesLoaded ? t : null));
+    db.trophy.onUpdate(() => h().trophies?.(mine(), null));
+    db.trophy.onDelete(() => h().trophies?.(mine(), null));
     const link = () => this.followOwner(conn);
     db.accountLink.onInsert(link);
     db.accountLink.onUpdate(link);
@@ -272,13 +280,18 @@ export class Net {
     this.ownerSub = conn.subscriptionBuilder()
       .onApplied(() => {
         this.safe.friends?.([...conn.db.friend.iter()].filter((f) => f.owner.isEqual(owner)));
+        this.safe.trophies?.([...conn.db.trophy.iter()].filter((t) => t.owner.isEqual(owner)), null);
+        this.trophiesLoaded = true;
         this.safe.owner?.();
+        // A season may have ended while this player was away.
+        void conn.reducers.checkSeason({}).catch(() => {});
       })
       .onError((ctx) => console.error('profile subscription failed', ctx.event))
       .subscribe([
         tables.profile.where((r) => r.identity.eq(owner)),
         tables.friend.where((r) => r.owner.eq(owner)),
         tables.challenge.where((r) => r.owner.eq(owner)),
+        tables.trophy.where((r) => r.owner.eq(owner)),
       ]);
     if (old && !old.isEnded()) old.unsubscribe();
   }

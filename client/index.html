@@ -432,7 +432,7 @@
         <div class="panel-head">
           <div class="tabs" id="profile-tabs">
             <button data-tab="daily" class="tab on">Daily</button>
-            <button data-tab="trails" class="tab">Trails</button>
+            <button data-tab="locker" class="tab">Locker</button>
             <button data-tab="friends" class="tab">Friends</button>
             <button data-tab="ranked" class="tab">Ranked</button>
             <button data-tab="season" class="tab">Season</button>
@@ -444,9 +444,15 @@
           <p class="muted small">Three new challenges every day at midnight UTC. Finished rounds count toward them.</p>
           <ul id="daily-list" class="daily-list"></ul>
         </div>
-        <div class="tab-body hidden" data-pbody="trails">
-          <p class="muted small">A trail streams from your jetpack while you fly. New ones unlock as you level up.</p>
-          <div id="trail-list" class="trail-list"></div>
+        <div class="tab-body hidden" data-pbody="locker">
+          <div class="locker">
+            <canvas id="locker-preview" class="locker-preview" width="132" height="168" aria-label="Your pilot"></canvas>
+            <div class="locker-side">
+              <div id="locker-slots" class="chips"></div>
+              <div id="locker-items" class="trail-list"></div>
+              <div id="trail-list" class="trail-list hidden"></div>
+            </div>
+          </div>
         </div>
         <div class="tab-body hidden" data-pbody="friends">
           <p id="friends-note" class="muted small">Add people from the lobby or the scoreboard. Invite them to your room from here.</p>
@@ -454,6 +460,8 @@
         </div>
         <div class="tab-body hidden" data-pbody="ranked">
           <div id="rank-card" class="rank-card"></div>
+          <p id="season-left" class="muted small"></p>
+          <ul id="trophy-list" class="trophy-list hidden"></ul>
           <p class="muted small">Your rating moves after rounds against other people, by where you finish against them. Beating stronger players is worth more. CPU players never count, and you need to play at least half the round.</p>
           <p id="ladder-empty" class="muted">Nobody has finished their placement rounds yet.</p>
           <table id="ladder-table" class="board hidden">

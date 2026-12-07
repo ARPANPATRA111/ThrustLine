@@ -46,4 +46,5 @@ export default __t.row({
   trail: __t.u8(),
   rating: __t.u16(),
   powerWeapon: __t.u8().name("power_weapon"),
+  look: __t.u32(),
 });

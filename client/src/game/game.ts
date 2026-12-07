@@ -516,6 +516,7 @@ export class Game implements WorldView {
           em.y = this.deathSpot.y;
         }
       }
+      this.localView.setLook(p.look);
       this.refreshColors();
       return;
     }
@@ -539,6 +540,7 @@ export class Game implements WorldView {
     }
     r.row = p;
     r.view.setName(p.isBot ? `${p.name}` : p.name);
+    r.view.setLook(p.look);
     this.refreshColors();
   }
 
@@ -1062,6 +1064,7 @@ export class Game implements WorldView {
       if (!v) {
         const row = this.rowOf(b.key);
         v = new SoldierView(this.tex, row?.name ?? '', row?.colorIdx ?? 0);
+        v.setLook(row?.look ?? 0);
         v.setColor(row?.colorIdx ?? 0, this.teams ? row?.team ?? 0 : 0, false);
         this.tapeLayer.addChild(v.root);
         this.tapeViews.set(b.key, v);
