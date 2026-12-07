@@ -154,6 +154,15 @@ export const QUICK_MAX_HUMANS = 10;
 /** The host's client tops the room up with CPU players to this many. */
 export const QUICK_MIN_PLAYERS = 4;
 
+// ---------- 1v1 duels ----------
+/** A duel round goes to the first player to this many kills (or the leader when time runs out). */
+export const DUEL_KILLS = 5;
+export const DUEL_ROUND_SEC = 180;
+export const DUEL_RESPAWN_SEC = 3;
+/** Test rooms play to fewer kills, like their shorter rounds. */
+export const DUEL_KILLS_DEV = 2;
+export const duelKills = (dev: boolean) => (dev ? DUEL_KILLS_DEV : DUEL_KILLS);
+
 // ---------- Teams ----------
 export const TEAM_NONE = 0;
 export const TEAM_RED = 1;

@@ -72,14 +72,14 @@ export class RoomBrowser {
     if ($('scr-rooms').classList.contains('hidden')) return;
 
     const mine = this.d.rating() || RATING_START;
-    const open = (r: RoomListing) => r.humans + r.bots < C.MAX_PLAYERS || (r.quick && r.bots > 0);
+    const open = (r: RoomListing) => (r.duel ? r.humans < 2 : r.humans + r.bots < C.MAX_PLAYERS || (r.quick && r.bots > 0));
     const gap = (r: RoomListing) => Math.abs((r.rating || mine) - mine);
     rows.sort((a, b) => Number(open(b)) - Number(open(a)) || b.humans - a.humans || gap(a) - gap(b));
     $('rooms-empty').classList.toggle('hidden', rows.length > 0);
     $('room-list').innerHTML = rows.map((r) => {
-      const title = r.quick ? 'Quick Play' : `${escapeHtml(r.hostName)}'s room`;
-      const what = [OBJECTIVE_NAMES[r.objective], MAP_NAMES[r.mapId], r.mode !== C.MODE_ARMS ? C.MODE_NAMES[r.mode] : ''].filter(Boolean).join(' · ');
-      const who = `${r.humans} ${r.humans === 1 ? 'player' : 'players'}${r.bots ? ` + ${r.bots} CPU` : ''}`;
+      const title = r.duel ? `1v1 Duel · ${escapeHtml(r.hostName)}` : r.quick ? 'Quick Play' : `${escapeHtml(r.hostName)}'s room`;
+      const what = r.duel ? `First to ${C.duelKills(r.dev)} · ${MAP_NAMES[r.mapId]}` : [OBJECTIVE_NAMES[r.objective], MAP_NAMES[r.mapId], r.mode !== C.MODE_ARMS ? C.MODE_NAMES[r.mode] : ''].filter(Boolean).join(' · ');
+      const who = r.duel ? (r.humans < 2 ? 'Waiting for you' : '1 vs 1') : `${r.humans} ${r.humans === 1 ? 'player' : 'players'}${r.bots ? ` + ${r.bots} CPU` : ''}`;
       const full = !open(r);
       return `<li class="room-row"><div class="room-main"><b>${title}</b>${tierTag(r.rating)}<small>${escapeHtml(what)}</small></div>` +
         `<div class="room-side"><span class="room-who">${who}</span><small>${STATE_NAMES[r.state] ?? ''}</small></div>` +

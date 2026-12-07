@@ -459,6 +459,7 @@ async function boot(): Promise<void> {
     if (callServer && !watching) void net.conn?.reducers.leaveRoom({}).catch(() => {});
     watching = null;
     training = null;
+    duelOpponent = '';
     document.body.classList.remove('spectating');
     Net.savedRoom = null;
     myRoomId = null;
@@ -569,6 +570,7 @@ async function boot(): Promise<void> {
     placeEmoteDock();
     checkRotate();
     fillQuickRoom(room);
+    duelStatus(room);
     $('training').classList.toggle('hidden', training !== 'on' || ended);
   }
 
@@ -695,18 +697,34 @@ async function boot(): Promise<void> {
   /** Quick Play: the host's tab keeps the room lively with CPU players, and gives them up to humans. */
   let fillingRoom = false;
   function fillQuickRoom(room: Room): void {
-    if (!room.quick || !isHost() || fillingRoom) return;
+    if (!(room.quick || room.duel) || !isHost() || fillingRoom) return;
     game.bots.warm();
-    const total = roomPlayers().length;
-    if (total < C.QUICK_MIN_PLAYERS) {
+    const players = roomPlayers();
+    const total = players.length;
+    // A duel keeps one CPU only while its host waits alone.
+    const want = room.duel ? (players.filter((p) => !p.isBot).length === 1 ? 2 : 0) : C.QUICK_MIN_PLAYERS;
+    if (total < want) {
       fillingRoom = true;
       void game.bots.add(room.code).catch((e) => console.warn('CPU player failed to join', e)).finally(() => {
         fillingRoom = false;
         queueRoute();
       });
-    } else if (total > C.QUICK_MIN_PLAYERS && game.bots.bots.length > 0) {
+    } else if (total > want && game.bots.bots.length > 0) {
       game.bots.removeOne();
     }
+  }
+
+  /** Duels: say who the opponent is when they arrive. */
+  let duelOpponent = '';
+  function duelStatus(room: Room): void {
+    const opp = room.duel ? roomPlayers().find((p) => !p.isBot && p.identity.toHexString() !== net.myKey) : undefined;
+    $('duel-wait').classList.toggle('hidden', !room.duel || !!opp || room.state === 2);
+    const key = opp?.identity.toHexString() ?? '';
+    if (key && key !== duelOpponent) {
+      audio.play('sting', 0.6);
+      toast(`Duel: ${opp!.name}${opp!.rating ? ` · ${rankText(opp!.rating, PLACEMENT_ROUNDS)}` : ''} · first to ${C.duelKills(room.dev)}`, 'info');
+    }
+    duelOpponent = key;
   }
 
   // ---------------------------------------------------------------- lobby
@@ -1045,6 +1063,11 @@ async function boot(): Promise<void> {
     audio.play('click');
     saveName();
     await call(net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
+  });
+  $('btn-duel').addEventListener('click', async () => {
+    audio.play('click');
+    saveName();
+    await call(net.conn?.reducers.duel({ name: nameValue(), dev: DEV }));
   });
   $('btn-create').addEventListener('click', async () => {
     audio.play('click');

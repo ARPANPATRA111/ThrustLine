@@ -41,6 +41,7 @@ import ChoosePrimaryReducer from "./choose_primary_reducer";
 import CreateRoomReducer from "./create_room_reducer";
 import DevPowerReducer from "./dev_power_reducer";
 import DevTeleportReducer from "./dev_teleport_reducer";
+import DuelReducer from "./duel_reducer";
 import EmoteReducer from "./emote_reducer";
 import InvitePlayerReducer from "./invite_player_reducer";
 import JoinRoomReducer from "./join_room_reducer";
@@ -387,6 +388,7 @@ const reducersSchema = __reducers(
   __reducerSchema("create_room", CreateRoomReducer),
   __reducerSchema("dev_power", DevPowerReducer),
   __reducerSchema("dev_teleport", DevTeleportReducer),
+  __reducerSchema("duel", DuelReducer),
   __reducerSchema("emote", EmoteReducer),
   __reducerSchema("invite_player", InvitePlayerReducer),
   __reducerSchema("join_room", JoinRoomReducer),

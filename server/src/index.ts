@@ -87,6 +87,8 @@ const room = table(
     mapId: t.u8().default(0),
     /** Shown in the public room list (Quick Play rooms always are). */
     listed: t.bool().default(false),
+    /** A 1v1 duel: two people, first to DUEL_KILLS. One person waiting plays a CPU meanwhile. */
+    duel: t.bool().default(false),
   },
 );
 
@@ -460,6 +462,7 @@ const roomListing = table(
     teams: t.bool(),
     /** Average rating of the placed players in the room, 0 if none. */
     rating: t.u16(),
+    duel: t.bool().default(false),
   },
 );
 
@@ -1049,7 +1052,7 @@ function applyDamage(ctx: Ctx, victim: PlayerRow, amount: number, attacker: Iden
   victim.power = 0;
   result.carrier = dropFlag(ctx, victim);
   if (selfInflicted) victim.score += C.SCORE_SELF_DEATH;
-  victim.respawnAtMicros = scheduleRespawn(ctx, victim, C.RESPAWN_SEC);
+  victim.respawnAtMicros = scheduleRespawn(ctx, victim, ctx.db.room.id.find(victim.roomId)?.duel ? C.DUEL_RESPAWN_SEC : C.RESPAWN_SEC);
   const meta = ctx.db.pmeta.identity.find(victim.identity);
   if (meta && pos) ctx.db.pmeta.identity.update({ ...meta, hasDeath: true, deathX: pos.x, deathY: pos.y });
   ctx.db.killEv.insert({ roomId: victim.roomId, killer: attacker, victim: victim.identity, cause, bounty: result.bounty, teamkill: teamkill && !selfInflicted });
@@ -1222,9 +1225,14 @@ function removePlayer(ctx: Ctx, identity: Identity): void {
   if (!p) return;
   ctx.db.player.identity.delete(identity);
 
-  const r = ctx.db.room.id.find(p.roomId);
+  let r = ctx.db.room.id.find(p.roomId);
   if (!r) return;
   const rest = roomPlayers(ctx, r.id);
+  // A duel needs two people: the one left wins nothing but waits for the next opponent.
+  if (r.duel && !p.isBot && r.state === ROOM_PLAYING && rest.filter((q) => !q.isBot).length === 1) {
+    finishRound(ctx, r);
+    r = ctx.db.room.id.find(r.id)!;
+  }
   if (rest.length === 0 || rest.every((q) => q.isBot)) {
     // Bots alone can't host: their owner (a human) has left, so close the room.
     for (const b of rest) removePlayer(ctx, b.identity);
@@ -1278,7 +1286,7 @@ function clearRoomJobs(ctx: Ctx, roomId: bigint, includePickups: boolean): void 
 function refreshListing(ctx: Ctx, roomId: bigint): void {
   const r = ctx.db.room.id.find(roomId);
   const old = ctx.db.roomListing.roomId.find(roomId);
-  if (!r || !(r.quick || r.listed)) {
+  if (!r || !(r.quick || r.listed || r.duel)) {
     if (old) ctx.db.roomListing.roomId.delete(roomId);
     return;
   }
@@ -1299,6 +1307,7 @@ function refreshListing(ctx: Ctx, roomId: bigint): void {
     mode: r.mode,
     teams: r.teams,
     rating: ranked.length ? Math.round(ranked.reduce((s, p) => s + p.rating, 0) / ranked.length) : 0,
+    duel: r.duel,
   };
   if (!old) ctx.db.roomListing.insert(row);
   else if ((Object.keys(row) as (keyof typeof row)[]).some((k) => row[k] !== old[k])) ctx.db.roomListing.roomId.update(row);
@@ -1368,7 +1377,7 @@ function toLobby(ctx: Ctx, r: RoomRow): void {
 // ============================================================================
 
 /** Create a room with a unique code, seed its pickups and add the sender as its host. */
-function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: boolean, quick: boolean): RoomRow {
+function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: boolean, quick: boolean, duel = false): RoomRow {
   // Unique 4-letter code from letters without O, I or L.
   let code = '';
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -1397,9 +1406,10 @@ function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: b
     createdAt: ctx.timestamp,
     quick,
     // Short test rounds would otherwise spend all their time under the acid.
-    match: { ...C.DEFAULT_MATCH, suddenDeath: !dev, map: quick ? C.MAP_ROTATE : C.DEFAULT_MATCH.map },
+    match: { ...C.DEFAULT_MATCH, suddenDeath: !dev, map: quick || duel ? C.MAP_ROTATE : C.DEFAULT_MATCH.map },
     mapId: 0,
     listed: false,
+    duel,
   });
   addPlayerToRoom(ctx, r, name, false);
   console.info(`room ${code} created`);
@@ -1497,16 +1507,67 @@ export const joinRoom = spacetimedb.reducer(
       return;
     }
     if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
+    if (r.duel) {
+      const humans = roomPlayers(ctx, r.id).filter((q) => !q.isBot).length;
+      if (bot ? roomPlayers(ctx, r.id).length >= 2 || humans !== 1 : humans >= 2) throw new SenderError('This duel is full: you can watch it');
+      walkOut(ctx, ctx.sender);
+      if (bot) joinInProgress(ctx, r, name, true);
+      else startDuel(ctx, r, name);
+      return;
+    }
     if (bot ? roomPlayers(ctx, r.id).length >= C.MAX_PLAYERS : !makeRoomForHuman(ctx, r)) throw new SenderError('Room is full');
     walkOut(ctx, ctx.sender);
     joinInProgress(ctx, r, name, bot);
   },
 );
 
+/**
+ * 1v1: take on the waiting player nearest your rating, or open a duel room and play a CPU until
+ * someone arrives.
+ */
+export const duel = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ctx, { name, dev }) => {
+  requireNotBanned(ctx);
+  if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
+  const current = ctx.db.player.identity.find(ctx.sender);
+  const myRating = shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))) || R.RATING_START;
+  let best: RoomRow | undefined;
+  let bestKey: number[] = [];
+  for (const r of ctx.db.room.iter()) {
+    if (!r.duel || r.dev !== dev) continue;
+    const humans = roomPlayers(ctx, r.id).filter((p) => !p.isBot);
+    if (humans.length !== 1 || ownerOf(ctx, humans[0].identity).isEqual(ownerOf(ctx, ctx.sender))) continue;
+    const gap = Math.abs((humans[0].rating || R.RATING_START) - myRating);
+    // Near your rating first, then whoever has waited longest.
+    const key = [gap <= R.MATCH_RANGE ? 1 : 0, -Number(humans[0].joinedAt.microsSinceUnixEpoch / 1000n), -gap];
+    if (!best || outranks(key, bestKey)) {
+      best = r;
+      bestKey = key;
+    }
+  }
+  if (current && !best && ctx.db.room.id.find(current.roomId)?.duel) return; // already waiting
+  walkOut(ctx, ctx.sender);
+  if (best) return startDuel(ctx, best, name);
+  prepareRound(ctx, openRoom(ctx, name, C.MODE_ARMS, dev ? C.DEV_ROUND_SEC : C.DUEL_ROUND_SEC, dev, false, true));
+});
+
+/** The second person arrives: the warm-up CPU goes and a fresh round starts. */
+function startDuel(ctx: Ctx, r: RoomRow, name: string): void {
+  for (const b of roomPlayers(ctx, r.id).filter((p) => p.isBot)) removePlayer(ctx, b.identity);
+  addPlayerToRoom(ctx, r, name, false);
+  prepareRound(ctx, ctx.db.room.id.find(r.id)!);
+}
+
+/** The duel ends as soon as someone reaches the kill target. */
+function checkDuelWin(ctx: Ctx, roomId: bigint): void {
+  const r = ctx.db.room.id.find(roomId);
+  if (!r || !r.duel || r.state !== ROOM_PLAYING) return;
+  if (roomPlayers(ctx, r.id).some((p) => p.kills >= C.duelKills(r.dev))) finishRound(ctx, r);
+}
+
 /** Host only: show this room in the public room list, or take it off. */
 export const setRoomListed = spacetimedb.reducer({ listed: t.bool() }, (ctx, { listed }) => {
   const { r } = requireHost(ctx);
-  if (r.quick) throw new SenderError('Quick Play rooms are always public');
+  if (r.quick || r.duel) throw new SenderError('This room is always public');
   ctx.db.room.id.update({ ...r, listed });
   refreshListing(ctx, r.id);
 });
@@ -1519,7 +1580,7 @@ export const leaveRoom = spacetimedb.reducer((ctx) => {
 export const kickPlayer = spacetimedb.reducer({ target: t.identity() }, (ctx, { target }) => {
   const { r } = requireHost(ctx);
   // Hosts of public rooms are just whoever arrived first.
-  if (r.quick) throw new SenderError('Quick Play rooms have no kicks');
+  if (r.quick || r.duel) throw new SenderError('Public rooms have no kicks');
   if (target.isEqual(ctx.sender)) throw new SenderError("You can't kick yourself");
   const victim = ctx.db.player.identity.find(target);
   if (!victim || victim.roomId !== r.id) throw new SenderError('That player is not in your room');
@@ -1532,7 +1593,7 @@ export const updateRoomSettings = spacetimedb.reducer(
   { mode: t.u8(), roundSec: t.u32(), teams: t.bool(), rules: Rules, match: MatchRules },
   (ctx, { mode, roundSec, teams, rules, match }) => {
     const { r } = requireHost(ctx);
-    if (r.quick) throw new SenderError('Quick Play rooms use the standard rules');
+    if (r.quick || r.duel) throw new SenderError('Public rooms use the standard rules');
     if (inRound(r)) throw new SenderError('Round in progress');
     if (mode > C.MODE_SNIPERS) throw new SenderError('Unknown mode');
     if (!validRoundSec(roundSec, r.dev)) throw new SenderError('Invalid round length');
@@ -1573,7 +1634,7 @@ export const movePlayerTeam = spacetimedb.reducer({ target: t.identity() }, (ctx
 export const backToLobby = spacetimedb.reducer((ctx) => {
   const { r } = requireHost(ctx);
   if (r.state !== ROOM_ENDED) throw new SenderError('The round is not over');
-  if (r.quick) throw new SenderError('Quick Play rooms have no lobby');
+  if (r.quick || r.duel) throw new SenderError('Public rooms have no lobby');
   toLobby(ctx, r);
 });
 
@@ -1964,6 +2025,7 @@ export const sync = spacetimedb.reducer(
       checkImpacts(ctx, r, p.identity, start, pos, moved.t0, moved.t1);
       checkFlags(ctx, r, p.identity, start, pos);
     }
+    checkDuelWin(ctx, r.id);
   },
 );
 
@@ -2534,7 +2596,7 @@ export const returnToLobby = spacetimedb.reducer({ onSchedule: lobbyJob }, { job
   if (!ctx.senderAuth.isInternal) throw new SenderError('Scheduler only');
   const r = ctx.db.room.id.find(job.roomId);
   if (!r || r.roundNo !== job.roundNo || r.state !== ROOM_ENDED) return;
-  if (r.quick) prepareRound(ctx, r);
+  if (r.quick || r.duel) prepareRound(ctx, r);
   else toLobby(ctx, r);
 });
 
@@ -2612,10 +2674,13 @@ export const detonate = spacetimedb.reducer({ onSchedule: detonateJob }, { job: 
   if (!r || r.state !== ROOM_PLAYING) return;
   // A body it passed before reaching the wall, which that player's own packets did not report in time.
   const met = burstsOnContact(g.kind) ? firstBodyMet(ctx, r, g) : null;
-  if (met) return explode(ctx, r, g, met.x, met.y, met.identity);
-  // Re-run the exact client simulation on the stored f32 start values to find the blast point.
-  const end = simulateGrenade(mapOf(r), g.x0, g.y0, g.vx0, g.vy0, fuseTicks(g.fuseMs), { x: 0, y: 0, vx: 0, vy: 0 }, g.zeroG, flightDrag(g.kind));
-  explode(ctx, r, g, Math.min(Math.max(end.x, 0), MAP_W), Math.min(Math.max(end.y, 0), MAP_H));
+  if (met) explode(ctx, r, g, met.x, met.y, met.identity);
+  else {
+    // Re-run the exact client simulation on the stored f32 start values to find the blast point.
+    const end = simulateGrenade(mapOf(r), g.x0, g.y0, g.vx0, g.vy0, fuseTicks(g.fuseMs), { x: 0, y: 0, vx: 0, vy: 0 }, g.zeroG, flightDrag(g.kind));
+    explode(ctx, r, g, Math.min(Math.max(end.x, 0), MAP_W), Math.min(Math.max(end.y, 0), MAP_H));
+  }
+  checkDuelWin(ctx, r.id);
 });
 
 /** Where a player's feet were at `tMs` (sender's timeline), from their recent positions. */

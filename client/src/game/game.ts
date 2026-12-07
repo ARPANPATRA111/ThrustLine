@@ -1625,6 +1625,13 @@ export class Game implements WorldView {
 
   /** One line under the timer: who holds the hill and when it moves. */
   private updateHillChip(now: number): void {
+    if (this.room?.duel && this.room.state === 1 && this.localRow) {
+      const opp = [...this.remotes.values()].find((r) => !r.row.isBot)?.row ?? [...this.remotes.values()][0]?.row;
+      const mine = this.localRow.kills;
+      const theirs = opp?.kills ?? 0;
+      this.hud.setHill(`FIRST TO ${C.duelKills(this.room.dev)} · ${mine}–${theirs}`, mine > theirs ? 'mine' : mine < theirs ? 'enemy' : 'open');
+      return;
+    }
     const h = this.hill;
     if (!h || this.room?.state !== 1) {
       this.hud.setHill(null, '');
@@ -1687,7 +1694,8 @@ export class Game implements WorldView {
     for (const r of this.remotes.values()) {
       if (!r.row.alive || !r.hasSample) continue;
       const ally = myTeam !== 0 && r.row.team === myTeam;
-      const fired = this.firedAt.get(r.key);
+      // A duel is about finding each other: the opponent always shows.
+      const fired = this.room?.duel ? now : this.firedAt.get(r.key);
       out.push({ x: r.s.x, y: r.s.y - C.PLAYER_H / 2, color: this.colorOf(r.key), kind: ally ? 'ally' : 'enemy', firedAgo: fired === undefined ? Infinity : now - fired });
     }
     for (const p of this.pickups.values()) {

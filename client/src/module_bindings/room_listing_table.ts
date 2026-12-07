@@ -24,4 +24,5 @@ export default __t.row({
   mode: __t.u8(),
   teams: __t.bool(),
   rating: __t.u16(),
+  duel: __t.bool(),
 });

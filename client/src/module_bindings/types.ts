@@ -474,6 +474,7 @@ export const Room = __t.object("Room", {
   },
   mapId: __t.u8(),
   listed: __t.bool(),
+  duel: __t.bool(),
 });
 export type Room = __Infer<typeof Room>;
 
@@ -491,6 +492,7 @@ export const RoomListing = __t.object("RoomListing", {
   mode: __t.u8(),
   teams: __t.bool(),
   rating: __t.u16(),
+  duel: __t.bool(),
 });
 export type RoomListing = __Infer<typeof RoomListing>;
 
