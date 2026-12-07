@@ -8,7 +8,7 @@ import './style.css';
 import { Application } from 'pixi.js';
 import * as C from '@shared/config';
 import { MAP_NAMES } from '@shared/map';
-import { GRENADES, PRIMARIES, effectiveNade, nadeOptions } from '@shared/weapons';
+import { GRENADES, PRIMARIES, WEAPONS, effectiveNade, nadeOptions } from '@shared/weapons';
 import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, placed, tierOf } from '@shared/rating';
 import type { Player, Profile, RatingBoard, Room, SeasonBoard } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
@@ -142,7 +142,7 @@ async function boot(): Promise<void> {
   const audio = new Audio();
   const input = new Input();
   const hud = new Hud();
-  hud.causeIcons = { 0: atlas.iconURL('w0'), 1: atlas.iconURL('w1'), 2: atlas.iconURL('w2'), 3: atlas.iconURL('w3'), 4: atlas.iconURL('w4'), 5: atlas.iconURL('w5'), 6: atlas.iconURL('w6'), 7: atlas.iconURL('w7'), [C.CAUSE_ACID]: atlas.iconURL('bubbleAcid', 3), [C.CAUSE_IMPACT]: atlas.iconURL('nade1') };
+  hud.causeIcons = { 0: atlas.iconURL('w0'), 1: atlas.iconURL('w1'), 2: atlas.iconURL('w2'), 3: atlas.iconURL('w3'), 4: atlas.iconURL('w4'), 5: atlas.iconURL('w5'), 6: atlas.iconURL('w6'), 7: atlas.iconURL('w7'), 8: atlas.iconURL('w8'), [C.CAUSE_ROCKET]: atlas.iconURL('rocket'), [C.CAUSE_ACID]: atlas.iconURL('bubbleAcid', 3), [C.CAUSE_IMPACT]: atlas.iconURL('nade1') };
   const game = new Game(app, atlas, audio, net, time, input, hud);
   game.setQuality(settings.quality);
   game.debug = settings.showDebug;
@@ -589,8 +589,10 @@ async function boot(): Promise<void> {
     showScreen('scr-game');
     touch.show(false);
     game.spectating = true;
-    const target = game.spectateTargets().find((t) => t.key === game.spectateKey);
-    $('spec-name').textContent = room.state === 1 ? target?.name ?? 'Waiting for players' : room.state === 2 ? 'Round over' : 'Waiting for the round to start';
+    const info = room.state === 1 ? game.spectateInfo() : null;
+    $('spec-name').textContent = info?.name ?? (game.inKillcam ? 'Killcam' : room.state === 1 ? 'Waiting for players' : room.state === 2 ? 'Round over' : 'Waiting for the round to start');
+    $('spec-info').textContent = info ? `${info.hp} HP${info.shield ? ` +${info.shield}` : ''} · ${WEAPONS[info.weapon]?.name ?? ''}` : '';
+    $('btn-skip-killcam').classList.toggle('hidden', !game.inKillcam);
     showOverlay('scr-board', room.state === 2 || boardHeld);
     if (room.state === 2 || boardHeld) renderBoard(room.state === 2);
   }

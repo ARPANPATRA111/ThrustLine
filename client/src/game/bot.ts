@@ -12,7 +12,7 @@ import * as C from '@shared/config';
 import { type GameMap, MAP_W, T_ACID, T_SOLID, spawnWorldPos, tileAt } from '@shared/map';
 import { steer } from '@shared/nav';
 import { lineOfSight } from '@shared/raycast';
-import { GRENADES, PRIMARIES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_SMG, W_SNIPER, canThrow, isGun } from '@shared/weapons';
+import { GRENADES, PRIMARIES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, W_SMG, W_SNIPER, canThrow, isGun, isPower } from '@shared/weapons';
 import { tables, type DbConnection } from '../module_bindings';
 import type { Player, Pstate } from '../module_bindings/types';
 import { openBotConnection } from '../net/connection';
@@ -145,7 +145,8 @@ export class BotBrain {
       this.aimNoise += (Math.random() - 0.5) * sk.aimError * 0.6;
       this.aimNoise = Math.max(-sk.aimError * 1.5, Math.min(sk.aimError * 1.5, this.aimNoise * 0.97));
       const focus = Math.max(0.5, 1 - this.seenFor * 0.15);
-      let want = Math.atan2(dy, dx) + this.aimNoise * focus;
+      // Rockets go at the feet, where a miss still splashes.
+      let want = Math.atan2(w === W_ROCKET ? dy + C.PLAYER_H / 2 : dy, dx) + this.aimNoise * focus;
       if (w === W_FRAG || (canThrow(world.mode) && world.mode === C.MODE_BOOM)) want -= Math.min(0.5, dist / 1600); // lob grenades
       inp.aim = turnToward(a.aim, want, sk.turn * DT);
 
@@ -153,6 +154,7 @@ export class BotBrain {
       let ideal = 280;
       if (world.mode === C.MODE_BLADES || w === W_KNIFE) ideal = 10;
       else if (w === W_SNIPER || w === W_RAIL) ideal = 600;
+      else if (w === W_ROCKET) ideal = 420;
       else if (w === 2) ideal = 170;
       else if (w === W_SMG) ideal = 220;
       else if (world.mode === C.MODE_BOOM) ideal = 320;
@@ -177,8 +179,9 @@ export class BotBrain {
       if (this.seenFor > sk.reaction) {
         if (isGun(w)) {
           const def = WEAPONS[w];
-          if (this.burstOn && dist < def.range * 0.85 && aimErr < 0.25) {
-            const left = w === W_RAIL ? a.power : w === W_PISTOL ? a.pistolMag : a.mag;
+          // Point-blank rockets would hurt the bot as much as its target.
+          if (this.burstOn && dist < def.range * 0.85 && aimErr < 0.25 && !(w === W_ROCKET && dist < 150)) {
+            const left = isPower(w) ? a.power : w === W_PISTOL ? a.pistolMag : a.mag;
             if (left === 0 && !world.rules.infiniteAmmo) inp.reload = true;
             else {
               inp.fire = true;
@@ -186,7 +189,7 @@ export class BotBrain {
               inp.firePressed = def.kind === 'auto' || Math.random() < DT * def.rate * 0.8;
             }
           }
-          if (a.mag === 0 && a.reserve === 0 && w !== W_PISTOL && w !== W_RAIL && !world.rules.infiniteAmmo) inp.swap = true;
+          if (a.mag === 0 && a.reserve === 0 && w !== W_PISTOL && !isPower(w) && !world.rules.infiniteAmmo) inp.swap = true;
         } else if (w === W_KNIFE) {
           if (dist < 70 && this.burstOn) inp.firePressed = true;
         } else if (w === W_FRAG && dist < 520 && aimErr < 0.5 && this.burstOn) {

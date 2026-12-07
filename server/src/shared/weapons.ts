@@ -1,5 +1,5 @@
 // Weapon table shared by client (feel, prediction) and server (authoritative damage).
-import { EMP_BLAST_RADIUS, EMP_COOLDOWN, EMP_FUSE_MS, GRENADE_BLAST_RADIUS, GRENADE_COOLDOWN_ARMS, GRENADE_COOLDOWN_BOOM, GRENADE_FUSE_MS, GRENADE_MAX_DAMAGE, IMPACT_BLAST_RADIUS, IMPACT_COOLDOWN, IMPACT_FUSE_MS, MODE_ARMS, MODE_BLADES, MODE_BOOM, MODE_SNIPERS } from './config';
+import { EMP_BLAST_RADIUS, EMP_COOLDOWN, EMP_FUSE_MS, GRENADE_BLAST_RADIUS, GRENADE_COOLDOWN_ARMS, GRENADE_COOLDOWN_BOOM, GRENADE_FUSE_MS, GRENADE_MAX_DAMAGE, GRENADE_ZEROG_DRAG, IMPACT_BLAST_RADIUS, IMPACT_COOLDOWN, IMPACT_FUSE_MS, MODE_ARMS, MODE_BLADES, MODE_BOOM, MODE_SNIPERS, RAIL_SHOTS, ROCKET_MAX_MS, ROCKET_RADIUS, ROCKET_SPLASH_MAX } from './config';
 import { PICKUP_DROP, PICKUP_SHIELD } from './map';
 
 export const W_PISTOL = 0;
@@ -10,8 +10,9 @@ export const W_KNIFE = 4;
 export const W_FRAG = 5;
 /** The SMG was added after the first release, so it takes the next free id (old rows keep 0..3). */
 export const W_SMG = 6;
-/** Airdrop power weapon: never a loadout choice, only found in crates. */
+/** Airdrop power weapons: never a loadout choice, only found in crates. */
 export const W_RAIL = 7;
+export const W_ROCKET = 8;
 
 export type FireKind = 'semi' | 'auto' | 'bolt' | 'melee' | 'thrown';
 
@@ -53,8 +54,11 @@ export const WEAPONS: WeaponDef[] = [
   // Latency-friendly primary: many forgiving shots, so a quarter-second of lag costs a few bullets
   // rather than a whole marksman's shot. Falls off at range; the AR still wins mid-to-long fights.
   { id: W_SMG, name: 'SMG', kind: 'auto', damage: 8, rate: 14, mag: 35, reserve: 140, reloadSec: 1.3, range: 900, spreadStill: 2.5, spreadMoving: 5.5, pellets: 1, falloffStart: 450, falloffMul: 0.55, recoil: 0, shake: 1.5 },
-  // A few shots that go through every body on the line. Walls still stop them.
-  { id: W_RAIL, name: 'Railgun', kind: 'bolt', damage: 150, rate: 0.9, mag: 3, reserve: 0, reloadSec: 0, range: 2400, spreadStill: 0, spreadMoving: 0.5, pellets: 1, falloffStart: 2400, falloffMul: 1, recoil: 240, shake: 12 },
+  // Goes through every body on the line, walls still stop it. Everyone sees its laser sight, and
+  // it no longer kills through a full shield, so there is something to do about it.
+  { id: W_RAIL, name: 'Railgun', kind: 'bolt', damage: 120, rate: 1, mag: RAIL_SHOTS, reserve: 0, reloadSec: 0, range: 2400, spreadStill: 0, spreadMoving: 0.5, pellets: 1, falloffStart: 2400, falloffMul: 1, recoil: 240, shake: 12 },
+  // No rays: each shot launches a rocket (see NADE_ROCKET), which the server flies.
+  { id: W_ROCKET, name: 'Rocket', kind: 'bolt', damage: 0, rate: 1.1, mag: 4, reserve: 0, reloadSec: 0, range: 2400, spreadStill: 0, spreadMoving: 0, pellets: 0, falloffStart: 2400, falloffMul: 1, recoil: 260, shake: 10 },
 ];
 
 export const PRIMARIES = [W_AR, W_SHOTGUN, W_SNIPER, W_SMG];
@@ -62,6 +66,8 @@ export const PRIMARIES = [W_AR, W_SHOTGUN, W_SNIPER, W_SMG];
 export const NADE_FRAG = 0;
 export const NADE_IMPACT = 1;
 export const NADE_EMP = 2;
+/** Not a grenade anyone carries: rocket launcher shots fly as one. */
+export const NADE_ROCKET = 3;
 
 export interface GrenadeDef {
   id: number;
@@ -79,7 +85,23 @@ export const GRENADES: GrenadeDef[] = [
   { id: NADE_FRAG, name: 'Frag', fuseMs: GRENADE_FUSE_MS, radius: GRENADE_BLAST_RADIUS, maxDamage: GRENADE_MAX_DAMAGE, cooldownSec: GRENADE_COOLDOWN_ARMS },
   { id: NADE_IMPACT, name: 'Impact', fuseMs: IMPACT_FUSE_MS, radius: IMPACT_BLAST_RADIUS, maxDamage: GRENADE_MAX_DAMAGE, cooldownSec: IMPACT_COOLDOWN },
   { id: NADE_EMP, name: 'EMP', fuseMs: EMP_FUSE_MS, radius: EMP_BLAST_RADIUS, maxDamage: 0, cooldownSec: EMP_COOLDOWN },
+  { id: NADE_ROCKET, name: 'Rocket', fuseMs: ROCKET_MAX_MS, radius: ROCKET_RADIUS, maxDamage: ROCKET_SPLASH_MAX, cooldownSec: 0 },
 ];
+
+/** Velocity kept per 120 Hz tick: floating grenades slow down, rockets do not. */
+export function flightDrag(kind: number): number {
+  return kind === NADE_ROCKET ? 1 : GRENADE_ZEROG_DRAG;
+}
+
+/** Grenades that burst on touching a body. */
+export function burstsOnContact(kind: number): boolean {
+  return kind === NADE_IMPACT || kind === NADE_ROCKET;
+}
+
+/** Can a player pick this type for their loadout? */
+export function isCarriedNade(kind: number): boolean {
+  return kind === NADE_FRAG || kind === NADE_IMPACT || kind === NADE_EMP;
+}
 
 /** The grenade types on offer in a mode. Boom is about blasts, so EMP stays out. */
 export function nadeOptions(mode: number): number[] {
@@ -98,7 +120,17 @@ export function nadeCooldownSec(mode: number, nade: number): number {
 }
 
 export function isGun(w: number): boolean {
-  return w === W_PISTOL || w === W_AR || w === W_SHOTGUN || w === W_SNIPER || w === W_SMG || w === W_RAIL;
+  return w === W_PISTOL || w === W_AR || w === W_SHOTGUN || w === W_SNIPER || w === W_SMG || isPower(w);
+}
+
+/** Airdrop weapons: a few shots, no reload, gone when empty or on death. */
+export function isPower(w: number): boolean {
+  return w === W_RAIL || w === W_ROCKET;
+}
+
+/** What an airdrop may carry in a mode. Snipers keeps to the railgun. */
+export function powerOptions(mode: number): number[] {
+  return mode === MODE_SNIPERS ? [W_RAIL] : [W_RAIL, W_ROCKET];
 }
 
 export function isPrimary(w: number): boolean {
@@ -107,12 +139,12 @@ export function isPrimary(w: number): boolean {
 
 /**
  * Weapons a player may hold (equip) in each mode. Grenades in Arms are thrown with their own key.
- * `power` is the railgun shots left from an airdrop.
+ * `power` is the shots left in the airdrop weapon `powerWeapon`.
  */
-export function allowedWeapons(mode: number, primary: number, power = 0): number[] {
+export function allowedWeapons(mode: number, primary: number, power = 0, powerWeapon = W_RAIL): number[] {
   if (mode === MODE_BLADES) return [W_KNIFE];
   if (mode === MODE_BOOM) return [W_FRAG, W_KNIFE];
-  const rail = power > 0 ? [W_RAIL] : [];
+  const rail = power > 0 ? [powerWeapon] : [];
   if (mode === MODE_SNIPERS) return [...rail, W_SNIPER, W_KNIFE];
   return [...rail, primary, W_PISTOL, W_KNIFE];
 }

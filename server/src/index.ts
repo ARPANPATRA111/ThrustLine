@@ -10,8 +10,8 @@ import { CHALLENGES, type RoundStats, advance, dailyChallenges, dayOf } from './
 import * as C from './shared/config';
 import * as R from './shared/rating';
 import { MAPS, MAP_H, MAP_W, inZone, PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_HEALTH, PICKUP_SHIELD, T_ACID, T_SOLID, boxTouchesTile, movesAround, restingY, spawnWorldPos, type TilePos } from './shared/map';
-import { GRENADES, NADE_EMP, NADE_IMPACT, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, PRIMARIES, allowedWeapons, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, grenadeDamage, isGun, isPrimary, nadeCooldownSec, nadeOptions, pickupActive } from './shared/weapons';
-import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, ticksToFuseMs } from './shared/grenade';
+import { GRENADES, NADE_EMP, NADE_IMPACT, NADE_ROCKET, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, PRIMARIES, allowedWeapons, burstsOnContact, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, flightDrag, grenadeDamage, isCarriedNade, isGun, isPower, isPrimary, nadeCooldownSec, nadeOptions, pickupActive, powerOptions } from './shared/weapons';
+import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, stepGrenade, ticksToFuseMs } from './shared/grenade';
 import { pickSpawn, pickSpot, shuffledSpawnOrder, type Point } from './shared/spawn';
 import { lineOfSight } from './shared/raycast';
 import { isStandingOn } from './shared/physics';
@@ -137,6 +137,8 @@ const player = table(
     trail: t.u8().default(0),
     /** Skill rating shown to the room; 0 while the player is still placing. */
     rating: t.u16().default(0),
+    /** Which airdrop weapon `power` counts shots for. */
+    powerWeapon: t.u8().default(W_RAIL),
   },
 );
 
@@ -333,6 +335,8 @@ const pickup = table(
     tx: t.u16(),
     ty: t.u16(),
     availableAtMicros: t.i64(),
+    /** Airdrops: the weapon inside. */
+    content: t.u8().default(W_RAIL),
   },
 );
 
@@ -625,7 +629,7 @@ const boomEv = table(
 );
 const pickupEv = table(
   { name: 'pickup_ev', public: true, event: true },
-  { roomId: t.u64(), identity: t.identity(), kind: t.u8(), pickupId: t.u64() },
+  { roomId: t.u64(), identity: t.identity(), kind: t.u8(), pickupId: t.u64(), content: t.u8().default(W_RAIL) },
 );
 const pongEv = table(
   { name: 'pong_ev', public: true, event: true },
@@ -1172,6 +1176,7 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     empUntilMicros: 0n,
     trail: 0,
     rating: isBot ? 0 : shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))),
+    powerWeapon: W_RAIL,
   });
   ctx.db.pstate.insert({ identity: ctx.sender, roomId: r.id, x: start.x, y: start.y, vx: 0, vy: 0, aim: 0, flags: 0, weapon: 0, seq: 0, serverMicros: now, sentMs: nowMs(ctx) });
   ctx.db.pmeta.insert({
@@ -1621,7 +1626,7 @@ function beginRound(ctx: Ctx, r: RoomRow): void {
   for (const pk of [...ctx.db.pickup.roomId.filter(r.id)]) ctx.db.pickup.id.delete(pk.id);
   for (const m of mapOf(started).pickups) {
     const at = movesAround(m.kind) ? freshSpot(ctx, started, mapOf(started).spots) : m;
-    ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: m.kind, tx: at.tx, ty: at.ty, availableAtMicros: 0n });
+    ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: m.kind, tx: at.tx, ty: at.ty, availableAtMicros: 0n, content: 0 });
   }
 
   // Reset stats and spawn everyone at distinct points. Team match: red starts on the left half
@@ -1681,7 +1686,7 @@ export const choosePrimary = spacetimedb.reducer({ weapon: t.u8() }, (ctx, { wea
 /** One grenade type per life, for the same reason as the gun: pick it while waiting to deploy. */
 export const chooseGrenade = spacetimedb.reducer({ kind: t.u8() }, (ctx, { kind }) => {
   const { p, r } = requireMember(ctx);
-  if (kind >= GRENADES.length) throw new SenderError('Unknown grenade');
+  if (!isCarriedNade(kind)) throw new SenderError('Unknown grenade');
   if (r.state === ROOM_PLAYING && p.alive) throw new SenderError('Pick your grenade while respawning');
   ctx.db.player.identity.update({ ...p, nade: kind });
 });
@@ -1735,6 +1740,14 @@ export const devTeleport = spacetimedb.reducer({ x: t.f32(), y: t.f32() }, (ctx,
   if (meta) ctx.db.pmeta.identity.update(resetMotion(meta, x, y, now));
   // A correction makes the owning client snap its local simulation to (cx, cy).
   ctx.db.player.identity.update({ ...p, correction: p.correction + 1, cx: x, cy: y });
+});
+
+/** Test-only: put an airdrop weapon in your hands. Only dev rooms accept it. */
+export const devPower = spacetimedb.reducer({ weapon: t.u8() }, (ctx, { weapon }) => {
+  const { p, r } = requireMember(ctx);
+  if (!r.dev) throw new SenderError('Only dev rooms hand out weapons');
+  if (!p.alive || !isPower(weapon)) throw new SenderError('Not now');
+  ctx.db.player.identity.update({ ...p, power: WEAPONS[weapon].mag, powerWeapon: weapon, weapon, reloadUntilMicros: 0n });
 });
 
 // ============================================================================
@@ -1930,7 +1943,7 @@ export const sync = spacetimedb.reducer(
 
     // ---- 6. Actions: weapon switch, reload, shots, melee, throw ----
     if (p.alive) {
-      const allowed = allowedWeapons(r.mode, p.primary, p.power);
+      const allowed = allowedWeapons(r.mode, p.primary, p.power, p.powerWeapon);
       if (a.weapon !== p.weapon && allowed.includes(a.weapon)) {
         p.weapon = a.weapon;
         p.reloadUntilMicros = 0n; // switching cancels a reload
@@ -1961,14 +1974,14 @@ export const sync = spacetimedb.reducer(
  */
 function checkImpacts(ctx: Ctx, r: RoomRow, identity: Identity, from: Point, to: Point, t0: number, t1: number): void {
   for (const g of [...ctx.db.grenade.roomId.filter(r.id)]) {
-    if (g.kind !== NADE_IMPACT) continue;
+    if (!burstsOnContact(g.kind)) continue;
     const p = ctx.db.player.identity.find(identity);
     if (!p || !p.alive || isProtected(p, nowMicros(ctx))) return;
     const thrown = Number(g.thrownMicros) / 1000;
     if (g.owner.isEqual(identity) && t1 - thrown < C.IMPACT_ARM_MS) continue;
     const owner = ctx.db.player.identity.find(g.owner);
     if (owner && !canHurt(r, owner, p)) continue;
-    const hit = bodyContact(mapOf(r), g, fuseTicks(g.fuseMs), from, to, t0 - thrown, t1 - thrown);
+    const hit = bodyContact(mapOf(r), { ...g, drag: flightDrag(g.kind) }, fuseTicks(g.fuseMs), from, to, t0 - thrown, t1 - thrown);
     if (!hit) continue;
     for (const job of [...ctx.db.detonateJob.grenadeId.filter(g.id)]) ctx.db.detonateJob.scheduledId.delete(job.scheduledId);
     ctx.db.grenade.id.delete(g.id);
@@ -2035,7 +2048,7 @@ function finishReload(p: PlayerRow): void {
 }
 
 function startReload(p: PlayerRow, now: bigint): void {
-  if (!isGun(p.weapon) || p.weapon === W_RAIL || p.reloadUntilMicros > 0n) return;
+  if (!isGun(p.weapon) || isPower(p.weapon) || p.reloadUntilMicros > 0n) return;
   const w = WEAPONS[p.weapon];
   if (p.weapon === W_PISTOL) {
     if (p.pistolMag >= w.mag) return;
@@ -2072,19 +2085,21 @@ function collectPickups(ctx: Ctx, r: RoomRow, p: PlayerRow, pos: { x: number; y:
       if (p.shield >= C.SHIELD_MAX) continue;
       p.shield = C.SHIELD_MAX;
     } else if (pk.kind === PICKUP_DROP) {
-      if (p.power >= C.RAIL_SHOTS) continue;
-      // A one-off: the crate is gone and the railgun goes straight into the player's hands.
-      p.power = C.RAIL_SHOTS;
-      p.weapon = W_RAIL;
+      if (p.power > 0) continue;
+      // A one-off: the crate is gone and its weapon goes straight into the player's hands.
+      const weapon = isPower(pk.content) ? pk.content : W_RAIL;
+      p.power = WEAPONS[weapon].mag;
+      p.powerWeapon = weapon;
+      p.weapon = weapon;
       p.reloadUntilMicros = 0n;
       ctx.db.pickup.id.delete(pk.id);
-      ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id });
+      ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id, content: weapon });
       continue;
     }
     const at = now + secToMicros(pk.kind === PICKUP_SHIELD ? C.SHIELD_RESPAWN_SEC : C.PICKUP_RESPAWN_SEC);
     ctx.db.pickup.id.update({ ...pk, availableAtMicros: at });
     ctx.db.pickupJob.insert({ scheduledId: 0n, scheduledAt: atMicros(at), pickupId: pk.id, roomId: r.id });
-    ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id });
+    ctx.db.pickupEv.insert({ roomId: r.id, identity: p.identity, kind: pk.kind, pickupId: pk.id, content: 0 });
   }
 }
 
@@ -2116,19 +2131,19 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
   // One packet covers up to 50 ms: a shot fired just before a swap carries the gun held when the
   // packet began, not the one it ends on.
   const held = wid === p.weapon || wid === heldBefore;
-  if (!isGun(wid) || !held || !allowedWeapons(r.mode, p.primary, p.power).includes(wid)) return rejected(ctx, r, 'shot: weapon not equipped');
+  if (!isGun(wid) || !held || !allowedWeapons(r.mode, p.primary, p.power, p.powerWeapon).includes(wid)) return rejected(ctx, r, 'shot: weapon not equipped');
   if (p.reloadUntilMicros > 0n) return rejected(ctx, r, 'shot: reloading');
   const w = WEAPONS[wid];
   if (!fireRateOk(meta.lastFire[wid] ?? 0n, now, w.rate)) return rejected(ctx, r, 'shot: too fast');
-  const magLeft = wid === W_RAIL ? p.power : wid === W_PISTOL ? p.pistolMag : p.mag;
-  if (magLeft <= 0 && (wid === W_RAIL || !r.rules.infiniteAmmo)) return rejected(ctx, r, 'shot: empty');
+  const magLeft = isPower(wid) ? p.power : wid === W_PISTOL ? p.pistolMag : p.mag;
+  if (magLeft <= 0 && (isPower(wid) || !r.rules.infiniteAmmo)) return rejected(ctx, r, 'shot: empty');
   // The shot may have been fired before this sync's movement (e.g. shotgun recoil moved the
   // shooter since), so the origin may be near the current OR the previous accepted position.
   if (!shotOriginOk(pos, shot.ox, shot.oy) && !shotOriginOk({ x: meta.prevX, y: meta.prevY }, shot.ox, shot.oy)) return rejected(ctx, r, `shot: origin (${shot.ox.toFixed(0)},${shot.oy.toFixed(0)}) far from (${pos.x.toFixed(0)},${pos.y.toFixed(0)})`);
 
   // Accepted: spend ammo and advance the fire-rate token bucket. Infinite ammo never covers the
   // railgun: its three shots are the whole point of the crate.
-  if (wid === W_RAIL) p.power -= 1;
+  if (isPower(wid)) p.power -= 1;
   else if (!r.rules.infiniteAmmo) {
     if (wid === W_PISTOL) p.pistolMag -= 1;
     else p.mag -= 1;
@@ -2138,6 +2153,11 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
   const advanced = (meta.lastFire[wid] ?? 0n) + minGap;
   meta.lastFire[wid] = advanced > floor ? advanced : floor;
   p.spawnProtectUntilMicros = 0n; // firing ends spawn protection
+  if (wid === W_ROCKET) {
+    launchRocket(ctx, r, p, shot, now);
+    if (p.power <= 0) p.weapon = defaultWeapon(r.mode, p.primary);
+    return;
+  }
 
   const nowMs_ = Number(now) / 1000;
   const seen = new Set<string>();
@@ -2172,7 +2192,19 @@ function handleShot(ctx: Ctx, r: RoomRow, p: PlayerRow, meta: MetaRow, pos: { x:
     if (res.killed) creditKill(p, res);
   }
   ctx.db.shotEv.insert({ roomId: r.id, shooter: p.identity, weapon: wid, x0: shot.ox, y0: shot.oy, ends: shot.ends.slice(0, MAX_TRACER_FLOATS) });
-  if (wid === W_RAIL && p.power <= 0) p.weapon = defaultWeapon(r.mode, p.primary);
+  if (isPower(wid) && p.power <= 0) p.weapon = defaultWeapon(r.mode, p.primary);
+}
+
+/** A rocket flies straight on and bursts on the first wall (its fuse) or body (checkImpacts). */
+function launchRocket(ctx: Ctx, r: RoomRow, p: PlayerRow, shot: ShotRow, now: bigint): void {
+  const x0 = Math.fround(shot.ox);
+  const y0 = Math.fround(shot.oy);
+  const vx0 = Math.fround(Math.cos(shot.angle) * C.ROCKET_SPEED);
+  const vy0 = Math.fround(Math.sin(shot.angle) * C.ROCKET_SPEED);
+  const fuseMs = ticksToFuseMs(firstTouchTick(mapOf(r), x0, y0, vx0, vy0, fuseTicks(C.ROCKET_MAX_MS), true, flightDrag(NADE_ROCKET)));
+  const g = ctx.db.grenade.insert({ id: 0n, roomId: r.id, owner: p.identity, x0, y0, vx0, vy0, thrownMicros: now, fuseMs, zeroG: true, kind: NADE_ROCKET });
+  ctx.db.detonateJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + BigInt(fuseMs) * 1000n), grenadeId: g.id, roomId: r.id });
+  ctx.db.shotEv.insert({ roomId: r.id, shooter: p.identity, weapon: W_ROCKET, x0, y0, ends: [] });
 }
 
 /** Melee: the server finds targets itself. */
@@ -2515,9 +2547,11 @@ export const airdrop = spacetimedb.reducer({ onSchedule: airdropJob }, { job: ai
   if (![...ctx.db.pickup.roomId.filter(r.id)].some((pk) => pk.kind === PICKUP_DROP)) {
     const spot = freshSpot(ctx, r, mapOf(r).drops);
     const landAt = now + secToMicros(C.AIRDROP_FALL_SEC);
-    const pk = ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: PICKUP_DROP, tx: spot.tx, ty: spot.ty, availableAtMicros: landAt });
+    const options = powerOptions(r.mode);
+    const content = options[ctx.random.integerInRange(0, options.length - 1)];
+    const pk = ctx.db.pickup.insert({ id: 0n, roomId: r.id, kind: PICKUP_DROP, tx: spot.tx, ty: spot.ty, availableAtMicros: landAt, content });
     ctx.db.pickupJob.insert({ scheduledId: 0n, scheduledAt: atMicros(landAt), pickupId: pk.id, roomId: r.id });
-    ctx.db.noticeEv.insert({ roomId: r.id, kind: C.NOTICE_AIRDROP, x: spot.tx * C.TILE, y: spot.ty * C.TILE });
+    ctx.db.noticeEv.insert({ roomId: r.id, kind: content === W_ROCKET ? C.NOTICE_AIRDROP_ROCKET : C.NOTICE_AIRDROP, x: spot.tx * C.TILE, y: spot.ty * C.TILE });
   }
   ctx.db.airdropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + secToMicros(C.AIRDROP_EVERY_SEC)), roomId: r.id, roundNo: r.roundNo });
 });
@@ -2576,10 +2610,53 @@ export const detonate = spacetimedb.reducer({ onSchedule: detonateJob }, { job: 
   ctx.db.grenade.id.delete(g.id);
   const r = ctx.db.room.id.find(g.roomId);
   if (!r || r.state !== ROOM_PLAYING) return;
+  // A body it passed before reaching the wall, which that player's own packets did not report in time.
+  const met = burstsOnContact(g.kind) ? firstBodyMet(ctx, r, g) : null;
+  if (met) return explode(ctx, r, g, met.x, met.y, met.identity);
   // Re-run the exact client simulation on the stored f32 start values to find the blast point.
-  const end = simulateGrenade(mapOf(r), g.x0, g.y0, g.vx0, g.vy0, fuseTicks(g.fuseMs), { x: 0, y: 0, vx: 0, vy: 0 }, g.zeroG);
+  const end = simulateGrenade(mapOf(r), g.x0, g.y0, g.vx0, g.vy0, fuseTicks(g.fuseMs), { x: 0, y: 0, vx: 0, vy: 0 }, g.zeroG, flightDrag(g.kind));
   explode(ctx, r, g, Math.min(Math.max(end.x, 0), MAP_W), Math.min(Math.max(end.y, 0), MAP_H));
 });
+
+/** Where a player's feet were at `tMs` (sender's timeline), from their recent positions. */
+function feetAt(meta: MetaRow | undefined, ps: PStateRow, tMs: number): Point {
+  const T = meta?.histT ?? [];
+  if (!meta || T.length === 0 || tMs >= T[T.length - 1]) return { x: ps.x, y: ps.y };
+  if (tMs <= T[0]) return { x: meta.histX[0], y: meta.histY[0] };
+  for (let i = 0; i + 1 < T.length; i++) {
+    if (T[i] <= tMs && tMs <= T[i + 1] && T[i + 1] > T[i]) {
+      const f = (tMs - T[i]) / (T[i + 1] - T[i]);
+      return { x: meta.histX[i] + (meta.histX[i + 1] - meta.histX[i]) * f, y: meta.histY[i] + (meta.histY[i + 1] - meta.histY[i]) * f };
+    }
+  }
+  return { x: ps.x, y: ps.y };
+}
+
+/** Follow a contact grenade's flight and find the first body it touched, if any. */
+function firstBodyMet(ctx: Ctx, r: RoomRow, g: GrenadeRow): { x: number; y: number; identity: Identity } | null {
+  const now = nowMicros(ctx);
+  const owner = ctx.db.player.identity.find(g.owner);
+  const bodies = roomPlayers(ctx, r.id)
+    .filter((p) => p.alive && !isProtected(p, now) && (!owner || canHurt(r, owner, p)))
+    .map((p) => ({ p, ps: ctx.db.pstate.identity.find(p.identity), meta: ctx.db.pmeta.identity.find(p.identity) ?? undefined }))
+    .filter((b): b is { p: PlayerRow; ps: PStateRow; meta: MetaRow | undefined } => !!b.ps);
+  if (bodies.length === 0) return null;
+  const thrown = Number(g.thrownMicros) / 1000;
+  const reachX = C.PLAYER_W / 2 + C.GRENADE_RADIUS + C.IMPACT_HIT_PAD;
+  const pad = C.GRENADE_RADIUS + C.IMPACT_HIT_PAD;
+  const flight = { x: g.x0, y: g.y0, vx: g.vx0, vy: g.vy0 };
+  const ticks = fuseTicks(g.fuseMs);
+  for (let i = 1; i <= ticks; i++) {
+    stepGrenade(mapOf(r), flight, g.zeroG, flightDrag(g.kind));
+    const tMs = thrown + (i * 1000) / C.GRENADE_TICK_HZ;
+    for (const b of bodies) {
+      if (b.p.identity.isEqual(g.owner) && tMs - thrown < C.IMPACT_ARM_MS) continue;
+      const at = feetAt(b.meta, b.ps, tMs);
+      if (Math.abs(flight.x - at.x) < reachX && flight.y > at.y - C.PLAYER_H - pad && flight.y < at.y + pad) return { x: flight.x, y: flight.y, identity: b.p.identity };
+    }
+  }
+  return null;
+}
 
 /** An EMP knocks out every jetpack it can reach, the thrower's too, and hurts nobody. */
 function empBlast(ctx: Ctx, r: RoomRow, owner: PlayerRow | null, bx: number, by: number): void {
@@ -2603,7 +2680,7 @@ function explode(ctx: Ctx, r: RoomRow, g: GrenadeRow, bx: number, by: number, st
   if (g.kind === NADE_EMP) return empBlast(ctx, r, owner, bx, by);
 
   const fmul = frenzyMul(r, now);
-  const cause = g.kind === NADE_IMPACT ? C.CAUSE_IMPACT : W_FRAG;
+  const cause = g.kind === NADE_IMPACT ? C.CAUSE_IMPACT : g.kind === NADE_ROCKET ? C.CAUSE_ROCKET : W_FRAG;
   // Everyone near the blast may be thrown by it, whether or not it can hurt them.
   for (const target of roomPlayers(ctx, r.id)) {
     const c = target.alive ? centreOf(ctx, target.identity) : null;
@@ -2621,8 +2698,10 @@ function explode(ctx: Ctx, r: RoomRow, g: GrenadeRow, bx: number, by: number, st
     const direct = !!struck && target.identity.isEqual(struck);
     const d = direct ? 0 : Math.hypot(c.x - bx, c.y - by);
     if (d >= def.radius || (!direct && !lineOfSight(mapOf(r), bx, by, c.x, c.y))) continue;
-    // The cap holds through Frenzy: a grenade never one-shots a full-health pilot.
-    const dmg = Math.min(def.maxDamage, grenadeDamage(def.maxDamage, def.radius, d) * fmul);
+    // The cap holds through Frenzy: a grenade never one-shots a full-health pilot. A rocket to
+    // the body is the one blast that can.
+    let dmg = direct && g.kind === NADE_ROCKET ? C.ROCKET_DIRECT_DAMAGE : Math.min(def.maxDamage, grenadeDamage(def.maxDamage, def.radius, d) * fmul);
+    if (g.kind === NADE_ROCKET && target.identity.isEqual(g.owner)) dmg *= C.ROCKET_SELF_MUL;
     if (!owner) {
       // The thrower left the room: the blast still hurts, but nobody gets credit.
       const victim = { ...target };

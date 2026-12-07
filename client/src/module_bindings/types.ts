@@ -294,6 +294,7 @@ export const Pickup = __t.object("Pickup", {
   tx: __t.u16(),
   ty: __t.u16(),
   availableAtMicros: __t.i64(),
+  content: __t.u8(),
 });
 export type Pickup = __Infer<typeof Pickup>;
 
@@ -302,6 +303,7 @@ export const PickupEv = __t.object("PickupEv", {
   identity: __t.identity(),
   kind: __t.u8(),
   pickupId: __t.u64(),
+  content: __t.u8(),
 });
 export type PickupEv = __Infer<typeof PickupEv>;
 
@@ -348,6 +350,7 @@ export const Player = __t.object("Player", {
   empUntilMicros: __t.i64(),
   trail: __t.u8(),
   rating: __t.u16(),
+  powerWeapon: __t.u8(),
 });
 export type Player = __Infer<typeof Player>;
 

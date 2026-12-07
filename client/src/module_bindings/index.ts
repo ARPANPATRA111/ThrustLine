@@ -39,6 +39,7 @@ import BackToLobbyReducer from "./back_to_lobby_reducer";
 import ChooseGrenadeReducer from "./choose_grenade_reducer";
 import ChoosePrimaryReducer from "./choose_primary_reducer";
 import CreateRoomReducer from "./create_room_reducer";
+import DevPowerReducer from "./dev_power_reducer";
 import DevTeleportReducer from "./dev_teleport_reducer";
 import EmoteReducer from "./emote_reducer";
 import InvitePlayerReducer from "./invite_player_reducer";
@@ -384,6 +385,7 @@ const reducersSchema = __reducers(
   __reducerSchema("choose_grenade", ChooseGrenadeReducer),
   __reducerSchema("choose_primary", ChoosePrimaryReducer),
   __reducerSchema("create_room", CreateRoomReducer),
+  __reducerSchema("dev_power", DevPowerReducer),
   __reducerSchema("dev_teleport", DevTeleportReducer),
   __reducerSchema("emote", EmoteReducer),
   __reducerSchema("invite_player", InvitePlayerReducer),

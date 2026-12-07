@@ -1,9 +1,10 @@
 // "How to play" as pictures instead of paragraphs: keycaps and a phone diagram for controls,
 // weapon cards with real sprites and stat bars, and icon cards for scoring.
-import { WEAPONS } from '@shared/weapons';
+import { ROCKET_DIRECT_DAMAGE } from '@shared/config';
+import { WEAPONS, W_ROCKET } from '@shared/weapons';
 import type { Atlas } from '../render/atlas';
 
-const NOTES = ['Always carried', 'Full auto, sprays on the move', 'Ten pellets, recoil launches you', 'One shot drops a full-health pilot', 'Lunge and slash up close', 'Your grenade pick: frag, impact or EMP', 'Fast and forgiving, falls off at range', 'Airdrop only: pierces every body on the line'];
+const NOTES = ['Always carried', 'Full auto, sprays on the move', 'Ten pellets, recoil launches you', 'One shot drops a full-health pilot', 'Lunge and slash up close', 'Your grenade pick: frag, impact or EMP', 'Fast and forgiving, falls off at range', 'Airdrop: pierces bodies, and everyone sees its laser', 'Airdrop: bursts on impact, so try a rocket jump'];
 
 export function setupHowTo(atlas: Atlas): void {
   // Every <img data-icon="..."> on the page gets its sprite from the atlas.
@@ -15,7 +16,7 @@ export function setupHowTo(atlas: Atlas): void {
   const maxDps = Math.max(...WEAPONS.map((w) => w.damage * Math.max(1, w.pellets) * w.rate));
   const maxRange = Math.max(...WEAPONS.map((w) => w.range));
   document.getElementById('weapon-cards')!.innerHTML = WEAPONS.map((w, i) => {
-    const dmg = w.damage * Math.max(1, w.pellets);
+    const dmg = w.id === W_ROCKET ? ROCKET_DIRECT_DAMAGE : w.damage * Math.max(1, w.pellets);
     const dps = (dmg * w.rate) / maxDps;
     const bar = (label: string, v: number) => `<div class="stat">${label}<i style="--v:${Math.round(Math.min(1, v) * 100)}%"></i></div>`;
     return `<div class="wcard"><div class="wimg"><img src="${atlas.iconURL(`w${i}`, 3)}" alt=""></div><b>${w.name}</b><small>${NOTES[i]}</small>${bar('Dmg', dmg / 100)}${bar('Rate', Math.min(1, w.rate / 10))}${bar('Range', w.range / maxRange)}${bar('DPS', dps)}</div>`;

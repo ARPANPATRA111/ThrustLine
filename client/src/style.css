@@ -737,3 +737,4 @@ kbd.wide { min-width: 110px; }
 }
 
 .menu-card .warn { color: #ffb35c; margin: 0; text-align: center; }
+.spec-bar i { font-style: normal; font-size: 12px; color: var(--muted); min-height: 14px; }

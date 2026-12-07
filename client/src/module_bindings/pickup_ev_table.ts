@@ -15,4 +15,5 @@ export default __t.row({
   identity: __t.identity(),
   kind: __t.u8(),
   pickupId: __t.u64().name("pickup_id"),
+  content: __t.u8(),
 });

@@ -124,3 +124,28 @@ describe('impact grenades', () => {
     expect(bodyContact(RIG7, f, 10, body, body, 150, 260)).toBeNull();
   });
 });
+
+describe('rockets', () => {
+  it('fly straight at full speed and burst on the first wall', async () => {
+    const { NADE_ROCKET, flightDrag } = await import('./weapons');
+    const drag = flightDrag(NADE_ROCKET);
+    const g: GrenadeState = { x: 2 * TILE, y: 2.5 * TILE, vx: 1000, vy: 0 };
+    stepGrenade(BOX, g, true, drag);
+    expect(g.vx).toBe(1000);
+    expect(g.y).toBe(2.5 * TILE);
+    const tick = firstTouchTick(BOX, 2 * TILE, 2.5 * TILE, 1000, 0, 600, true, drag);
+    // The right wall starts at x = 9 tiles; the rocket's edge reaches it after (9 - 2) tiles.
+    expect(tick).toBeGreaterThan(Math.floor(((9 - 2) * TILE - R) / (1000 / 120)) - 2);
+    expect(tick).toBeLessThan(Math.ceil(((9 - 2) * TILE) / (1000 / 120)) + 2);
+  });
+});
+
+describe('carried grenades', () => {
+  it('never include the rocket', async () => {
+    const { NADE_ROCKET, isCarriedNade, allowedWeapons, W_ROCKET, W_RAIL } = await import('./weapons');
+    expect(isCarriedNade(NADE_ROCKET)).toBe(false);
+    expect(allowedWeapons(0, 1, 2, W_ROCKET)).toContain(W_ROCKET);
+    expect(allowedWeapons(0, 1, 0, W_ROCKET)).not.toContain(W_ROCKET);
+    expect(allowedWeapons(0, 1, 2)).toContain(W_RAIL);
+  });
+});
