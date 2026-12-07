@@ -9,8 +9,9 @@ refineries above an acid sea.
 ![Gameplay](docs/screenshots/gameplay.png)
 
 Press **Quick Play** to join a public match at once: CPU players fill empty seats and rounds run
-back to back. To play with friends, **Create room** and send the invite link from the lobby; anyone
-who opens it lands in your room. There is no sign-up. Your level and season points stay with your
+back to back. **Browse rooms** lists every public match with its players, so you can pick one. To
+play with friends, **Create room** and send the invite link from the lobby; anyone who opens it lands
+in your room. Switch on **Public room** in the lobby to let strangers find it too. There is no sign-up. Your level and season points stay with your
 browser, and if your connection drops, your slot and score are held for 30 seconds.
 
 ## How to play
@@ -70,6 +71,9 @@ you until you die. Quick Play rotates the maps and objectives.
   same server rules.
 - **Levels and seasons:** finished rounds pay XP, levels unlock sticker emotes, and a monthly
   season board lists the top 20.
+- **Ranked rating:** an Elo rating moves after every round played against other people, by where
+  you finish against them. After five placement rounds it shows as a rank from Bronze to Master,
+  beside your name and on a top-20 ladder. Quick Play prefers rooms near your rating.
 - **Daily challenges and trails:** three challenges a day pay extra XP, and levels unlock jetpack
   trails.
 - **Friends and spectating:** add people from the lobby or scoreboard and invite them back later;

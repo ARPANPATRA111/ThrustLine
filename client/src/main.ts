@@ -9,7 +9,8 @@ import { Application } from 'pixi.js';
 import * as C from '@shared/config';
 import { MAP_NAMES } from '@shared/map';
 import { GRENADES, PRIMARIES, effectiveNade, nadeOptions } from '@shared/weapons';
-import type { Player, Profile, Room, SeasonBoard } from './module_bindings/types';
+import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, placed, tierOf } from '@shared/rating';
+import type { Player, Profile, RatingBoard, Room, SeasonBoard } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
 import { TimeSync } from './net/timesync';
 import { buildAtlas } from './render/atlas';
@@ -27,6 +28,8 @@ import { randomCallsign, setupHowTo } from './ui/howto';
 import { loadSettings, saveSettings, type Quality } from './ui/settings';
 import { installGuards, reportError, resetFatal, setErrorSink } from './ui/guard';
 import { Social } from './ui/social';
+import { OBJECTIVE_NAMES, RoomBrowser } from './ui/rooms';
+import { rankText, tierTag } from './ui/rank';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -52,9 +55,6 @@ const TIPS = [
   'Health and shields move every time they come back: check the minimap.',
   'Hosts can add CPU players and change the house rules.',
 ];
-
-/** Indexed by the room's objective. */
-const OBJECTIVE_NAMES = ['Deathmatch', 'King of the Hill', 'Capture the Flag'];
 
 const SCREENS = ['scr-loading', 'scr-home', 'scr-lobby', 'scr-game'];
 function showScreen(id: string): void {
@@ -249,12 +249,29 @@ async function boot(): Promise<void> {
     inviteRoom: () => { const r = myRoom(); return r && !r.quick && !watching ? r.code : null; },
     join: (code) => join(code),
   });
+  const rooms = new RoomBrowser({
+    dev: DEV,
+    join: (code) => join(code),
+    watch: (code) => void watch(code),
+    rating: () => myRating,
+    click: () => audio.play('click'),
+  });
   $('train-hint').classList.toggle('hidden', settings.trained);
   // The first unexpected error of each kind reaches the moderators too (see the privacy policy).
   setErrorSink((place, message) => void net.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
 
   // ---------------------------------------------------------------- profile and season
+  /** This player's rating as others see it (0 while placing). */
+  let myRating = 0;
+  let myProfile: Profile | null = null;
   function renderProfile(p: Profile): void {
+    myProfile = p;
+    myRating = placed(p.ratedRounds) ? Math.round(p.rating) : 0;
+    const rank = $('pf-rank');
+    rank.textContent = rankText(p.rating, p.ratedRounds);
+    rank.style.color = myRating ? tierOf(myRating).color : '';
+    rank.classList.toggle('hidden', p.ratedRounds === 0);
+    renderRanked();
     myLevel = C.levelOf(p.xp);
     const from = C.xpForLevel(myLevel);
     const to = C.xpForLevel(myLevel + 1);
@@ -265,6 +282,25 @@ async function boot(): Promise<void> {
     paintStickerLocks();
     social.renderTrails();
     $('train-hint').classList.toggle('hidden', settings.trained || p.rounds > 0);
+  }
+  let ladderRows: RatingBoard[] = [];
+  function renderRanked(): void {
+    const p = myProfile;
+    if (!p || p.ratedRounds === 0) {
+      $('rank-card').innerHTML = '<b>Unranked</b><small>Finish a round against another person to start your placement.</small>';
+    } else if (!placed(p.ratedRounds)) {
+      $('rank-card').innerHTML = `<b>${rankText(p.rating, p.ratedRounds)}</b><small>Your rank shows after ${PLACEMENT_ROUNDS} rated rounds.</small>`;
+    } else {
+      const t = tierOf(p.rating);
+      $('rank-card').innerHTML = `<b style="color:${t.color}">${t.name}</b><span class="rank-num">${Math.round(p.rating)}</span><small>Best ${Math.round(p.peakRating)} · ${p.ratedRounds} rated rounds${p.abandons ? ` · left ${p.abandons}` : ''}</small>`;
+    }
+    const rows = [...ladderRows].sort((a, b) => b.rating - a.rating);
+    $('ladder-empty').classList.toggle('hidden', rows.length > 0);
+    $('ladder-table').classList.toggle('hidden', rows.length === 0);
+    $('ladder-body').innerHTML = rows.map((r, i) => {
+      const me = r.identity.toHexString() === net.ownerKey ? ' class="me"' : '';
+      return `<tr${me}><td><span class="rank r${i + 1}">${i + 1}</span></td><td>${escapeHtml(r.name)}</td><td>${tierTag(r.rating)}</td><td class="num">${r.rating}</td></tr>`;
+    }).join('');
   }
   let boardRows: SeasonBoard[] = [];
   function renderSeason(): void {
@@ -311,7 +347,16 @@ async function boot(): Promise<void> {
       // Linked or unlinked: the level, stickers and trails now follow another profile.
       const pf = net.owner ? net.conn?.db.profile.identity.find(net.owner) : undefined;
       if (pf) renderProfile(pf);
-      else { myLevel = 1; $('pf-level').textContent = 'LV 1'; $('pf-fill').style.transform = 'scaleX(0)'; paintStickerLocks(); }
+      else {
+        myLevel = 1;
+        myRating = 0;
+        myProfile = null;
+        $('pf-level').textContent = 'LV 1';
+        $('pf-fill').style.transform = 'scaleX(0)';
+        $('pf-rank').classList.add('hidden');
+        paintStickerLocks();
+        renderRanked();
+      }
       renderSeason();
       social.renderDevices();
     },
@@ -325,6 +370,15 @@ async function boot(): Promise<void> {
       const was = myLevel;
       renderProfile(p);
       if (old && p.xp > old.xp) toast(`+${p.xp - old.xp} XP`, 'info');
+      if (old && p.ratedRounds > old.ratedRounds) {
+        const change = Math.round(p.rating) - Math.round(old.rating);
+        const tier = tierOf(p.rating);
+        if (p.abandons > old.abandons) toast(`Left a rated round: counted as a loss (${change >= 0 ? '+' : ''}${change})`);
+        else if (!placed(p.ratedRounds)) toast(`Placement round ${p.ratedRounds} of ${PLACEMENT_ROUNDS} done`, 'info');
+        else if (!placed(old.ratedRounds)) { audio.play('sting', 0.6); toast(`Placed: ${tier.name} ${Math.round(p.rating)}`, 'info'); }
+        else if (tier.min > tierOf(old.rating).min) { audio.play('sting', 0.6); toast(`Promoted to ${tier.name}! Rating ${Math.round(p.rating)}`, 'info'); }
+        else toast(`Rating ${change >= 0 ? '+' : ''}${change} · ${tier.name} ${Math.round(p.rating)}`, 'info');
+      }
       if (old && myLevel > was) {
         audio.play('sting', 0.6);
         const opened = C.STICKER_LEVELS.findIndex((need) => need === myLevel);
@@ -335,6 +389,11 @@ async function boot(): Promise<void> {
       boardRows = rows;
       renderSeason();
     },
+    ratingBoard: (rows) => {
+      ladderRows = rows;
+      renderRanked();
+    },
+    listings: (rows) => rooms.set(rows),
     roomChanged: (r) => {
       if (r && r.id === myRoomId) game.setRoom(r);
       queueRoute();
@@ -546,10 +605,7 @@ async function boot(): Promise<void> {
   $('btn-spec-prev').addEventListener('click', () => cycleSpectate(-1));
   $('btn-spec-next').addEventListener('click', () => cycleSpectate(1));
   $('btn-spec-leave').addEventListener('click', () => leaveLocal(false));
-  $('btn-watch').addEventListener('click', async () => {
-    const code = inCode.value.trim().toUpperCase();
-    audio.play('click');
-    if (code.length !== 4) { toast('Enter the 4-letter room code to watch'); return; }
+  async function watch(code: string): Promise<void> {
     const room = await net.findRoom(code);
     if (!room) { toast('Room not found'); return; }
     game.clear();
@@ -558,6 +614,12 @@ async function boot(): Promise<void> {
     net.subscribeRoom(room.id);
     game.setRoom(room);
     queueRoute();
+  }
+  $('btn-watch').addEventListener('click', () => {
+    const code = inCode.value.trim().toUpperCase();
+    audio.play('click');
+    if (code.length !== 4) { toast('Enter the 4-letter room code to watch'); return; }
+    void watch(code);
   });
   setInterval(() => { if (watching !== null) queueRoute(); }, 500);
 
@@ -658,7 +720,24 @@ async function boot(): Promise<void> {
     $('lobby-wait').classList.toggle('hidden', host);
     $('btn-switch-team').classList.toggle('hidden', !room.teams);
     $('btn-invite-friends').classList.toggle('hidden', room.quick);
+    const listed = $<HTMLInputElement>('chk-listed');
+    $('tog-listed').classList.toggle('hidden', room.quick || training !== null);
+    if (listedPending === room.listed) listedPending = null;
+    listed.checked = listedPending ?? room.listed;
+    listed.disabled = !host;
   }
+  /** The switch shows the host's choice at once; the room row confirms it. */
+  let listedPending: boolean | null = null;
+  $('chk-listed').addEventListener('change', () => {
+    const want = $<HTMLInputElement>('chk-listed').checked;
+    audio.play('click');
+    listedPending = want;
+    void call(net.conn?.reducers.setRoomListed({ listed: want })).then((ok) => {
+      if (!ok) listedPending = null;
+      else if (want) toast('Anyone can now find this room under Browse rooms', 'info');
+      queueRoute();
+    });
+  });
   $('btn-invite-friends').addEventListener('click', () => { audio.play('click'); social.open('friends'); });
 
   // ---------------------------------------------------------------- respawn overlay
@@ -778,7 +857,7 @@ async function boot(): Promise<void> {
       const rank = teams ? ranked.filter((q, j) => j <= i && q.team === p.team).length : i + 1;
       const key = p.identity.toHexString();
       const tools = p.isBot || key === net.myKey || watching ? '' : `<span class="row-tools">${social.isFriend(key) ? '' : `<button class="row-btn" data-act="friend" data-id="${key}" title="Add friend" aria-label="Add ${escapeHtml(p.name)} as a friend"><svg class="ic"><use href="#i-friend" /></svg></button>`}<button class="row-btn" data-act="report" data-id="${key}" title="Report" aria-label="Report ${escapeHtml(p.name)}"><svg class="ic"><use href="#i-flag" /></svg></button></span>`;
-      return `<tr${me}><td><span class="rank r${rank}">${rank}</span></td><td><span class="pn"><span class="avatar" style="width:12px;height:12px;border-radius:4px;background:${playerCss(p.colorIdx, teams ? p.team : 0)};color:${playerCss(p.colorIdx, teams ? p.team : 0)}"></span>${escapeHtml(p.name)}${tools}</span></td><td class="num">${p.score}</td><td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${ping}</td></tr>`;
+      return `<tr${me}><td><span class="rank r${rank}">${rank}</span></td><td><span class="pn"><span class="avatar" style="width:12px;height:12px;border-radius:4px;background:${playerCss(p.colorIdx, teams ? p.team : 0)};color:${playerCss(p.colorIdx, teams ? p.team : 0)}"></span>${escapeHtml(p.name)}${tierTag(p.rating)}${tools}</span></td><td class="num">${p.score}</td><td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${ping}</td></tr>`;
     }).join('');
     if (boardRows !== boardHtml) {
       $('board-body').innerHTML = boardRows;
@@ -807,9 +886,19 @@ async function boot(): Promise<void> {
   });
 
   // ---------------------------------------------------------------- menu & settings
+  /** Would leaving now count as a loss? Mirrors penalizeLeaver on the server. */
+  const leavingCosts = () => {
+    const room = myRoom();
+    const me = myRow();
+    if (!room || !me || room.dev || room.state !== 1 || watching) return false;
+    const from = Math.max(Number(me.joinedAt.microsSinceUnixEpoch), Number(room.startedAtMicros)) / 1000;
+    if (time.serverNow() - from < LEAVE_GRACE_SEC * 1000) return false;
+    return roomPlayers().some((p) => !p.isBot && p.connected && p.identity.toHexString() !== net.myKey && (!room.teams || p.team !== me.team));
+  };
   const openMenu = (open: boolean) => {
     menuOpen = open;
     showOverlay('scr-menu', open);
+    $('menu-leave-warn').classList.toggle('hidden', !open || !leavingCosts());
     if (open) {
       input.reset();
       setEmoteOpen(false);
@@ -851,7 +940,7 @@ async function boot(): Promise<void> {
   $('btn-season-close').addEventListener('click', () => showOverlay('scr-season', false));
   $('btn-howto-close').addEventListener('click', () => showOverlay('scr-howto', false));
   $('btn-settings-close').addEventListener('click', () => showOverlay('scr-settings', false));
-  for (const id of ['scr-howto', 'scr-settings', 'scr-season', 'scr-report']) {
+  for (const id of ['scr-howto', 'scr-settings', 'scr-season', 'scr-report', 'scr-rooms']) {
     $(id).addEventListener('click', (e) => { if (e.target === $(id)) showOverlay(id, false); });
   }
   const bindRange = (id: string, key: 'master' | 'music' | 'sfx') => {
@@ -967,6 +1056,7 @@ async function boot(): Promise<void> {
     return call(net.conn?.reducers.joinRoom({ code, name: nameValue(), bot: false }));
   };
   $('btn-join').addEventListener('click', () => void join());
+  $('btn-browse').addEventListener('click', () => { audio.play('click'); saveName(); rooms.open(); });
   inCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') void join(); });
 
   // ---------------------------------------------------------------- lobby buttons
@@ -1042,6 +1132,9 @@ async function boot(): Promise<void> {
     if (pf) renderProfile(pf);
     boardRows = [...db.seasonBoard.iter()];
     renderSeason();
+    ladderRows = [...db.ratingBoard.iter()];
+    renderRanked();
+    rooms.set([...db.roomListing.iter()]);
     const mine = db.player.identity.find(net.identity);
     if (mine && mine.roomId !== myRoomId) enterRoom(mine.roomId);
   }

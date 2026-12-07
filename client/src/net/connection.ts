@@ -3,7 +3,7 @@
 import type { Identity } from 'spacetimedb';
 import { DbConnection, tables, type EventContext, type SubscriptionHandle } from '../module_bindings';
 import type {
-  BoomEv, Challenge, ChatEv, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, Room, SeasonBoard, ShotEv,
+  BoomEv, Challenge, ChatEv, EmoteEv, Flag, Friend, Grenade, Hill, HitEv, InviteEv, KickEv, KillEv, MeleeEv, NoticeEv, Pickup, PickupEv, Player, PongEv, Profile, Pstate, RatingBoard, Room, RoomListing, SeasonBoard, ShotEv,
 } from '../module_bindings/types';
 import { guard } from '../ui/guard';
 
@@ -47,6 +47,9 @@ export interface NetHandlers {
   kicked?: (e: KickEv) => void;
   profile?: (p: Profile, old: Profile | undefined) => void;
   seasonBoard?: (rows: SeasonBoard[]) => void;
+  ratingBoard?: (rows: RatingBoard[]) => void;
+  /** The public room list changed. */
+  listings?: (rows: RoomListing[]) => void;
   chat?: (e: ChatEv) => void;
   invite?: (e: InviteEv) => void;
   friends?: (rows: Friend[]) => void;
@@ -227,6 +230,14 @@ export class Net {
     db.seasonBoard.onInsert(board);
     db.seasonBoard.onUpdate(board);
     db.seasonBoard.onDelete(board);
+    const ladder = () => h().ratingBoard?.([...db.ratingBoard.iter()]);
+    db.ratingBoard.onInsert(ladder);
+    db.ratingBoard.onUpdate(ladder);
+    db.ratingBoard.onDelete(ladder);
+    const listings = () => h().listings?.([...db.roomListing.iter()]);
+    db.roomListing.onInsert(listings);
+    db.roomListing.onUpdate(listings);
+    db.roomListing.onDelete(listings);
   }
 
   /** Always-on subscription: my own player row (tells me my room), pongs and kick notices for me. */
@@ -242,8 +253,8 @@ export class Net {
       ]);
     this.followOwner(conn);
     conn.subscriptionBuilder()
-      .onError((ctx) => console.error('season board subscription failed', ctx.event))
-      .subscribe('SELECT * FROM season_board');
+      .onError((ctx) => console.error('board subscription failed', ctx.event))
+      .subscribe(['SELECT * FROM season_board', 'SELECT * FROM rating_board', 'SELECT * FROM room_listing']);
   }
 
   /** The owner key as a hex string, for comparing with rows. */

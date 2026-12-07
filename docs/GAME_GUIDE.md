@@ -41,7 +41,8 @@ as red vs blue teams, for kills or for a moving hill. Players run, fly with an a
 shoot hitscan guns, throw bouncing grenades, grab health, ammo, shields and railgun airdrops, and
 avoid the acid. A round lasts 2–10 minutes; the last minute is "Frenzy" (more damage, faster fuel)
 and in the last 30 seconds the acid rises. The highest score (or team total) wins. Finished rounds
-pay XP towards levels, sticker unlocks and a monthly season board.
+pay XP towards levels, sticker unlocks and a monthly season board, and rounds against other people
+move an Elo rating shown as a rank from Bronze to Master.
 
 Technically it is three parts written in one language, TypeScript:
 
@@ -57,7 +58,7 @@ the page loads; nothing is downloaded except two open-licence fonts bundled with
 
 ## 2. What the player sees and does
 
-**Screens**: loading → home (callsign, Quick Play, create/join, how to play, season board, settings)
+**Screens**: loading → home (callsign, Quick Play, public room list, create/join, how to play, profile, settings)
 → lobby (room code, invite link, players, host settings; Quick Play skips it) → game (HUD, touch
 controls) → round over (results, countdown) → back to the lobby, or straight into the next round in
 Quick Play. Overlays: respawn screen with kill recap and weapon choice, scoreboard, pause menu,
@@ -398,7 +399,8 @@ are deterministic.
 
 | Table | Public? | Holds |
 | --- | --- | --- |
-| `room` | yes | code, host, state (lobby / playing / ended / loadout), mode, round length, teams flag, house rules, match options, map, Quick Play flag, round times |
+| `room` | yes | code, host, state (lobby / playing / ended / loadout), mode, round length, teams flag, house rules, match options, map, Quick Play flag, public flag, round times |
+| `room_listing` | yes | one row per public room (Quick Play, or listed by its host): code, host name, state, people, CPUs, map, objective, average rating. Clients read this instead of `room`, so private codes stay private |
 | `player` | yes | name, colour, team, alive, HP, shield, railgun shots, grenade type, EMP timer, life id, kills, deaths, score, streak, weapon, ammo, timers, correction, ping, connected flag |
 | `pstate` | yes | position, velocity, aim, flags, sender timestamp (hot, 20 Hz) |
 | `pmeta` | no | anti-cheat bookkeeping: last sync, previous position, fire times, position history, time debt, movement credit, connection id |
@@ -407,7 +409,8 @@ are deterministic.
 | `grenade` | yes | owner, type, start position and velocity, throw time, fuse, zero-g flag |
 | `hill` | yes | King of the Hill: live zone, who holds it, when it moves |
 | `flag` | yes | Capture the Flag: state, carrier, resting place, return time, captures |
-| `profile` | yes | **permanent**: XP, lifetime stats, season points |
+| `profile` | yes | **permanent**: XP, lifetime stats, season points, rating, rated rounds, best rating |
+| `rating_board` | yes | **permanent**: top 20 ratings among players past placement |
 | `season_board` | yes | **permanent**: top 20 of the current season |
 | `transfer_key` | no | **permanent**: each player's secret for claiming their progress on a new server |
 | `legacy_profile` | no | profiles imported from an old server, waiting for their key |
@@ -446,7 +449,10 @@ connection-id check stops a late disconnect from removing the returning player. 
 removed immediately.
 
 **Progress**: `awardRound` runs at round end. It pays XP to connected humans (never in dev rooms) and
-season points only when a second human is in the room. The token sits in `localStorage`, and a Web
+season points only when a second human is in the room. It also moves ratings (`roundRatings`, maths
+in `shared/rating.ts`): only between people who each played at least half the round, as pairwise Elo
+by finishing place in free-for-all, or between the two teams' average ratings. New players move
+faster (K 40 for 15 rounds, then 20). The token sits in `localStorage`, and a Web
 Lock gives it to the first tab, so further tabs stay separate guests.
 
 ---

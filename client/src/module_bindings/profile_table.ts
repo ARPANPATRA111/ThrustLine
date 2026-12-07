@@ -22,4 +22,8 @@ export default __t.row({
   season: __t.u32(),
   seasonScore: __t.u32().name("season_score"),
   lastPlayed: __t.timestamp().name("last_played"),
+  rating: __t.f32(),
+  ratedRounds: __t.u32().name("rated_rounds"),
+  peakRating: __t.f32().name("peak_rating"),
+  abandons: __t.u32(),
 });

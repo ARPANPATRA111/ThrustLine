@@ -407,7 +407,8 @@ body:not(.spectating) .spec-bar { display: none; }
 
 /* ---------- Profile panel ---------- */
 .season-card { width: min(620px, 100%); }
-.season-card .tabs { flex-wrap: wrap; }
+.season-card .tabs { flex-wrap: wrap; gap: 2px; }
+.season-card .tab { padding: 8px 10px; }
 .season-card .tab-body { display: flex; flex-direction: column; gap: 10px; }
 .season-card .tab-body.hidden { display: none; }
 .season-card h3 { margin: 0; }
@@ -576,6 +577,29 @@ kbd.wide { min-width: 110px; }
 .toast { background: rgba(42, 14, 30, 0.95); border: 1px solid var(--red); padding: 9px 16px; border-radius: 10px; font-weight: 700; animation: rise 0.2s; }
 .toast.info { background: rgba(10, 30, 46, 0.95); border-color: var(--cyan); }
 
+/* ---------- Public rooms and ranks ---------- */
+.live-pill { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; font-family: var(--ui); font-size: 12px; font-weight: 700; color: var(--acid); background: rgba(124, 255, 79, 0.1); border: 1px solid rgba(124, 255, 79, 0.35); border-radius: 999px; padding: 2px 9px; }
+.live-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--acid); }
+.tier-tag { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: var(--t); border: 1px solid color-mix(in srgb, var(--t) 55%, transparent); border-radius: 5px; padding: 1px 5px; white-space: nowrap; }
+.board .tier-tag { margin-left: 8px; }
+.pf-rank { margin-right: 4px; color: var(--muted); }
+.listed-tog { margin-top: 6px; font-size: 13px; }
+.listed-tog .ic { color: var(--muted); }
+.rooms-card { width: min(640px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 12px; }
+.room-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
+.room-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
+.room-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.room-main b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-main small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+.room-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.room-side small { color: var(--muted); font-weight: 600; font-size: 12px; }
+.rooms-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; text-align: center; }
+.rooms-empty p { margin: 0; }
+.rooms-empty .row { margin-top: 6px; }
+.rank-card { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 14px 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); }
+.rank-card b, .rank-num { font-family: var(--display); font-weight: 400; font-size: 26px; }
+.rank-card small { flex-basis: 100%; color: var(--muted); }
+
 /* ---------- Phones in landscape (short screens) ---------- */
 @media (max-height: 520px) {
   :root { --stick: 116px; --stick-home: 104px; --tbtn: 52px; --arc: 112px; }
@@ -697,7 +721,10 @@ kbd.wide { min-width: 110px; }
   .rule b { font-size: 14px; }
   .rule span { font-size: 11px; }
   .weapon-cards { gap: 6px; }
-  .wcard { padding: 7px; gap: 3px; }
+  .wcard { padding: 7px; gap: 3px; }  .room-row { padding: 6px 10px; gap: 8px; }
+  .rank-card { padding: 10px 12px; }
+  .rank-card b, .rank-num { font-size: 20px; }
+  .listed-tog { margin-top: 4px; }
 }
 @media (max-height: 380px) {
   :root { --stick: 104px; --stick-home: 92px; --tbtn: 48px; --arc: 100px; }
@@ -708,3 +735,5 @@ kbd.wide { min-width: 110px; }
   .home-grid { grid-template-columns: 1fr; align-content: center; }
   .lobby-grid { grid-template-columns: 1fr; }
 }
+
+.menu-card .warn { color: #ffb35c; margin: 0; text-align: center; }

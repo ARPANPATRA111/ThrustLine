@@ -54,6 +54,7 @@ import RemoveFriendReducer from "./remove_friend_reducer";
 import ReportErrorReducer from "./report_error_reducer";
 import ReportPlayerReducer from "./report_player_reducer";
 import SetLinkCodeReducer from "./set_link_code_reducer";
+import SetRoomListedReducer from "./set_room_listed_reducer";
 import SetTrailReducer from "./set_trail_reducer";
 import StartRoundReducer from "./start_round_reducer";
 import SwitchTeamReducer from "./switch_team_reducer";
@@ -86,7 +87,9 @@ import PlayerRow from "./player_table";
 import PongEvRow from "./pong_ev_table";
 import ProfileRow from "./profile_table";
 import PstateRow from "./pstate_table";
+import RatingBoardRow from "./rating_board_table";
 import RoomRow from "./room_table";
+import RoomListingRow from "./room_listing_table";
 import SeasonBoardRow from "./season_board_table";
 import ShotEvRow from "./shot_ev_table";
 
@@ -316,6 +319,17 @@ const tablesSchema = __schema({
       { name: 'pstate_identity_key', constraint: 'unique', columns: ['identity'] },
     ],
   }, PstateRow),
+  ratingBoard: __table({
+    name: 'rating_board',
+    indexes: [
+      { accessor: 'identity', name: 'rating_board_identity_idx_btree', algorithm: 'btree', columns: [
+        'identity',
+      ] },
+    ],
+    constraints: [
+      { name: 'rating_board_identity_key', constraint: 'unique', columns: ['identity'] },
+    ],
+  }, RatingBoardRow),
   room: __table({
     name: 'room',
     indexes: [
@@ -331,6 +345,17 @@ const tablesSchema = __schema({
       { name: 'room_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, RoomRow),
+  roomListing: __table({
+    name: 'room_listing',
+    indexes: [
+      { accessor: 'roomId', name: 'room_listing_room_id_idx_btree', algorithm: 'btree', columns: [
+        'roomId',
+      ] },
+    ],
+    constraints: [
+      { name: 'room_listing_room_id_key', constraint: 'unique', columns: ['roomId'] },
+    ],
+  }, RoomListingRow),
   seasonBoard: __table({
     name: 'season_board',
     indexes: [
@@ -374,6 +399,7 @@ const reducersSchema = __reducers(
   __reducerSchema("report_error", ReportErrorReducer),
   __reducerSchema("report_player", ReportPlayerReducer),
   __reducerSchema("set_link_code", SetLinkCodeReducer),
+  __reducerSchema("set_room_listed", SetRoomListedReducer),
   __reducerSchema("set_trail", SetTrailReducer),
   __reducerSchema("start_round", StartRoundReducer),
   __reducerSchema("switch_team", SwitchTeamReducer),
