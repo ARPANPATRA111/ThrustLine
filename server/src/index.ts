@@ -4,12 +4,13 @@
 // spawns, teams and the clock). There is no continuous tick: timed things are one-shot
 // schedules, and everything else happens inside the 20 Hz `sync` reducer.
 import { schema, table, t, SenderError, type Infer, type InferSchema, type ReducerCtx } from 'spacetimedb/server';
-import { ScheduleAt, type Identity } from 'spacetimedb';
+import { Identity, ScheduleAt } from 'spacetimedb';
 import { SUSPECT_LIMIT, banMinutes, banText, decayScore, strikeWeight } from './shared/anticheat';
 import { CHALLENGES, type RoundStats, advance, dailyChallenges, dayOf } from './shared/challenges';
 import * as C from './shared/config';
 import * as R from './shared/rating';
 import { type Record_, allowedLook, seasonReset } from './shared/cosmetics';
+import { hmacSha256, sameHex } from './shared/hmac';
 import { MAPS, MAP_H, MAP_W, inZone, PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_HEALTH, PICKUP_SHIELD, T_ACID, T_SOLID, boxTouchesTile, movesAround, restingY, spawnWorldPos, type TilePos } from './shared/map';
 import { GRENADES, NADE_EMP, NADE_IMPACT, NADE_ROCKET, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, PRIMARIES, allowedWeapons, burstsOnContact, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, flightDrag, grenadeDamage, isCarriedNade, isGun, isPower, isPrimary, nadeCooldownSec, nadeOptions, pickupActive, powerOptions } from './shared/weapons';
 import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, stepGrenade, ticksToFuseMs } from './shared/grenade';
@@ -144,6 +145,8 @@ const player = table(
     powerWeapon: t.u8().default(W_RAIL),
     /** What this pilot wears (see shared/cosmetics.ts). */
     look: t.u32().default(0),
+    /** Match servers: the player's identity on the home server (hex), for friend requests. */
+    homeId: t.string().default(''),
   },
 );
 
@@ -690,7 +693,84 @@ const noticeEv = table(
   { roomId: t.u64(), kind: t.u8(), x: t.f32(), y: t.f32() },
 );
 
+// ---------- Regions (see "Regions" below) ----------
+/** How this server takes part. Private, one row (id 0), set by the owner with `spacetime sql`. */
+const region = table(
+  { name: 'region' },
+  {
+    id: t.u8().primaryKey(),
+    /** 'home' keeps everyone's progress; 'match' only hosts rounds and reports them home. */
+    role: t.string(),
+    /** Shared by every server: signs the passes players carry between them. */
+    secret: t.string(),
+    /** First letters this server gives its room codes, so a code says which server it is on. */
+    codeFirst: t.string(),
+    /** Home: the match server to collect finished rounds from, and a login there. */
+    peerUrl: t.string(),
+    peerDb: t.string(),
+    peerToken: t.string(),
+    /** Home: the last result already collected. */
+    lastPulled: t.u64(),
+    /** Match servers: the home server's login there (hex), allowed to clear collected results. */
+    trusted: t.string(),
+  },
+);
+/** Match servers: what each visiting player's home server vouched for. Private. */
+const guest = table(
+  { name: 'guest' },
+  {
+    identity: t.identity().primaryKey(),
+    /** Their identity on the home server, hex. */
+    owner: t.string(),
+    name: t.string(),
+    xp: t.u32(),
+    wins: t.u32(),
+    kills: t.u32(),
+    rating: t.f32(),
+    ratedRounds: t.u32(),
+    peakRating: t.f32(),
+    look: t.u32(),
+  },
+);
+/**
+ * Match servers: finished rounds waiting for the home server to collect them. Public, so home can
+ * read it over HTTP; it holds nothing but round stats.
+ */
+const outbox = table(
+  { name: 'outbox', public: true },
+  {
+    id: t.u64().primaryKey().autoInc(),
+    owner: t.string(),
+    name: t.string(),
+    kills: t.u32(),
+    deaths: t.u32(),
+    score: t.i32(),
+    won: t.bool(),
+    contested: t.bool(),
+    rated: t.bool(),
+    change: t.f32(),
+    abandon: t.bool(),
+  },
+);
+const pullJob = table(
+  { name: 'pull_job' },
+  {
+    scheduledId: t.u64().primaryKey().autoInc(),
+    scheduledAt: t.scheduleAt(),
+  },
+);
+/** A signed pass for one player, to show a match server. */
+const passEv = table(
+  { name: 'pass_ev', public: true, event: true },
+  { to: t.identity(), pass: t.string() },
+);
+
 const spacetimedb = schema({
+  region,
+  guest,
+  outbox,
+  pullJob,
+  passEv,
   room,
   player,
   pstate,
@@ -1201,9 +1281,10 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     nade: 0,
     empUntilMicros: 0n,
     trail: 0,
-    rating: isBot ? 0 : shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))),
+    rating: isBot ? 0 : shownRating(profileFor(ctx, ctx.sender)),
     powerWeapon: W_RAIL,
-    look: isBot ? 0 : lookOf(ctx, ownerOf(ctx, ctx.sender)),
+    look: isBot ? 0 : lookOf(ctx, ctx.sender),
+    homeId: (!isBot && isMatchServer(ctx) && ctx.db.guest.identity.find(ctx.sender)?.owner) || '',
   });
   ctx.db.pstate.insert({ identity: ctx.sender, roomId: r.id, x: start.x, y: start.y, vx: 0, vy: 0, aim: 0, flags: 0, weapon: 0, seq: 0, serverMicros: now, sentMs: nowMs(ctx) });
   ctx.db.pmeta.insert({
@@ -1405,8 +1486,9 @@ function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: b
   // Unique 4-letter code from letters without O, I or L.
   let code = '';
   for (let attempt = 0; attempt < 100; attempt++) {
-    code = '';
-    for (let i = 0; i < C.ROOM_CODE_LEN; i++) {
+    const first = ctx.db.region.id.find(0)?.codeFirst || C.ROOM_CODE_LETTERS;
+    code = first[ctx.random.integerInRange(0, first.length - 1)];
+    for (let i = 1; i < C.ROOM_CODE_LEN; i++) {
       code += C.ROOM_CODE_LETTERS[ctx.random.integerInRange(0, C.ROOM_CODE_LETTERS.length - 1)];
     }
     if (!ctx.db.room.code.find(code)) break;
@@ -1486,8 +1568,7 @@ export const createRoom = spacetimedb.reducer(
 export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ctx, { name, dev }) => {
   requireNotBanned(ctx);
   if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
-  const mine = ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender));
-  const myRating = shownRating(mine) || R.RATING_START;
+  const myRating = shownRating(profileFor(ctx, ctx.sender)) || R.RATING_START;
   let best: RoomRow | undefined;
   let bestKey: number[] = [];
   for (const r of ctx.db.room.iter()) {
@@ -1553,7 +1634,7 @@ export const duel = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ct
   requireNotBanned(ctx);
   if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
   const current = ctx.db.player.identity.find(ctx.sender);
-  const myRating = shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))) || R.RATING_START;
+  const myRating = shownRating(profileFor(ctx, ctx.sender)) || R.RATING_START;
   let best: RoomRow | undefined;
   let bestKey: number[] = [];
   for (const r of ctx.db.room.iter()) {
@@ -1784,7 +1865,7 @@ export const emote = spacetimedb.reducer({ emote: t.u8() }, (ctx, { emote: which
   const { p, r } = requireMember(ctx);
   if (r.state !== ROOM_PLAYING) throw new SenderError('Emotes are for the match');
   if (which >= C.EMOTES.length) throw new SenderError('Unknown emote');
-  const level = C.levelOf(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))?.xp ?? 0);
+  const level = C.levelOf(profileFor(ctx, ctx.sender)?.xp ?? 0);
   if (level < C.STICKER_LEVELS[which]) throw new SenderError(`Reach level ${C.STICKER_LEVELS[which]} to unlock that sticker`);
   const now = nowMicros(ctx);
   const last = ctx.db.emoteLog.identity.find(ctx.sender);
@@ -2377,7 +2458,6 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
   const humans = everyone.filter((p) => !p.isBot && p.connected && p.lifeId > 0);
   if (humans.length === 0) return;
   const contested = humans.length >= 2;
-  const season = C.seasonOf(nowMs(ctx));
   const top = [...everyone].sort(byStanding)[0];
   const teamScore = (team: number) => everyone.filter((p) => p.team === team).reduce((n, p) => n + p.score, 0);
   const flags = [...ctx.db.flag.roomId.filter(r.id)];
@@ -2388,39 +2468,60 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
   const winningTeam = red === blue ? C.TEAM_NONE : red > blue ? C.TEAM_RED : C.TEAM_BLUE;
   const ratingChanges = roundRatings(ctx, r, humans, winningTeam);
 
+  const remote = isMatchServer(ctx);
   for (const p of humans) {
     const won = r.teams ? p.team === winningTeam : p.identity.isEqual(top.identity);
-    const owner = ownerOf(ctx, p.identity);
-    const gain = C.roundXp(p.kills, won) + advanceChallenges(ctx, owner, { kills: p.kills, deaths: p.deaths, score: p.score, won });
-    const old = ctx.db.profile.identity.find(owner);
-    const base = rollSeason(ctx, old ?? newProfile(ctx, owner, p.name));
-    const change = ratingChanges.get(owner.toHexString());
-    ratingChanges.delete(owner.toHexString());
-    const rating = change === undefined ? base.rating : R.applyChange(base.rating, change);
-    const next: ProfileRow = withPeak({
-      ...base,
-      name: p.name,
-      xp: base.xp + gain,
-      kills: base.kills + p.kills,
-      deaths: base.deaths + p.deaths,
-      wins: base.wins + (won ? 1 : 0),
-      rounds: base.rounds + 1,
-      bestKills: Math.max(base.bestKills, p.kills),
-      season,
-      seasonScore: (base.season === season ? base.seasonScore : 0) + (contested ? gain : 0),
-      lastPlayed: ctx.timestamp,
-      rating,
-      ratedRounds: base.ratedRounds + (change === undefined ? 0 : 1),
-    });
-    if (old) ctx.db.profile.identity.update(next);
-    else ctx.db.profile.insert(next);
-    if (contested) postToBoard(ctx, next);
-    if (change !== undefined) {
-      postRating(ctx, next);
+    const key = ownerOf(ctx, p.identity).toHexString();
+    const change = ratingChanges.get(key);
+    ratingChanges.delete(key);
+    const result: RoundResult = { name: p.name, kills: p.kills, deaths: p.deaths, score: p.score, won, contested, change };
+    const shown = remote ? reportRound(ctx, p.identity, result) : creditRound(ctx, ownerOf(ctx, p.identity), result);
+    if (change !== undefined && shown !== null) {
       const row = ctx.db.player.identity.find(p.identity);
-      if (row) ctx.db.player.identity.update({ ...row, rating: shownRating(next) });
+      if (row) ctx.db.player.identity.update({ ...row, rating: shown });
     }
   }
+}
+
+interface RoundResult {
+  name: string;
+  kills: number;
+  deaths: number;
+  score: number;
+  won: boolean;
+  /** Another person was in the round, so it counts for the season board. */
+  contested: boolean;
+  /** Rating change, if the round was rated for this player. */
+  change: number | undefined;
+}
+
+/** Add one finished round to a profile. Returns the rating others now see. */
+function creditRound(ctx: Ctx, owner: Identity, res: RoundResult): number {
+  const season = C.seasonOf(nowMs(ctx));
+  const gain = C.roundXp(res.kills, res.won) + advanceChallenges(ctx, owner, { kills: res.kills, deaths: res.deaths, score: res.score, won: res.won });
+  const old = ctx.db.profile.identity.find(owner);
+  const base = rollSeason(ctx, old ?? newProfile(ctx, owner, res.name));
+  const rating = res.change === undefined ? base.rating : R.applyChange(base.rating, res.change);
+  const next: ProfileRow = withPeak({
+    ...base,
+    name: res.name,
+    xp: base.xp + gain,
+    kills: base.kills + res.kills,
+    deaths: base.deaths + res.deaths,
+    wins: base.wins + (res.won ? 1 : 0),
+    rounds: base.rounds + 1,
+    bestKills: Math.max(base.bestKills, res.kills),
+    season,
+    seasonScore: (base.season === season ? base.seasonScore : 0) + (res.contested ? gain : 0),
+    lastPlayed: ctx.timestamp,
+    rating,
+    ratedRounds: base.ratedRounds + (res.change === undefined ? 0 : 1),
+  });
+  if (old) ctx.db.profile.identity.update(next);
+  else ctx.db.profile.insert(next);
+  if (res.contested) postToBoard(ctx, next);
+  if (res.change !== undefined) postRating(ctx, next);
+  return shownRating(next);
 }
 
 function newProfile(ctx: Ctx, owner: Identity, name: string): ProfileRow {
@@ -2438,8 +2539,10 @@ function recordOf(ctx: Ctx, pf: ProfileRow): Record_ {
   return { xp: pf.xp, wins: pf.wins, kills: pf.kills, peakRating: pf.peakRating, ratedRounds: pf.ratedRounds, bestMedal };
 }
 
-function lookOf(ctx: Ctx, owner: Identity): number {
-  const pf = ctx.db.profile.identity.find(owner);
+function lookOf(ctx: Ctx, identity: Identity): number {
+  const g = isMatchServer(ctx) ? ctx.db.guest.identity.find(identity) : null;
+  if (g) return g.look;
+  const pf = ctx.db.profile.identity.find(ownerOf(ctx, identity));
   return pf ? allowedLook(pf.look, recordOf(ctx, pf)) : 0;
 }
 
@@ -2478,15 +2581,25 @@ function penalizeLeaver(ctx: Ctx, identity: Identity): void {
   const from = joined > r.startedAtMicros ? joined : r.startedAtMicros;
   if (now - from < secToMicros(R.LEAVE_GRACE_SEC)) return;
   const owner = ownerOf(ctx, identity);
-  const ratingOf = (q: PlayerRow) => ctx.db.profile.identity.find(ownerOf(ctx, q.identity))?.rating ?? R.RATING_START;
+  const ratingOf = (q: PlayerRow) => profileFor(ctx, q.identity)?.rating ?? R.RATING_START;
   const opponents = roomPlayers(ctx, r.id)
     .filter((q) => !q.isBot && q.connected && !ownerOf(ctx, q.identity).isEqual(owner))
     .filter((q) => !r.teams || q.team !== p.team)
     .map(ratingOf);
   if (opponents.length === 0) return;
+  if (isMatchServer(ctx)) {
+    const me = profileFor(ctx, identity);
+    if (me) reportLeave(ctx, identity, p.name, R.leaverChange(me, opponents));
+    return;
+  }
+  const base = ctx.db.profile.identity.find(owner) ?? newProfile(ctx, owner, p.name);
+  creditLeave(ctx, owner, p.name, R.leaverChange(base, opponents));
+}
+
+function creditLeave(ctx: Ctx, owner: Identity, name: string, change: number): void {
   const old = ctx.db.profile.identity.find(owner);
-  const base = rollSeason(ctx, old ?? newProfile(ctx, owner, p.name));
-  const rating = R.applyChange(base.rating, R.leaverChange(base, opponents));
+  const base = rollSeason(ctx, old ?? newProfile(ctx, owner, name));
+  const rating = R.applyChange(base.rating, change);
   const next = withPeak({ ...base, rating, ratedRounds: base.ratedRounds + 1, abandons: base.abandons + 1, lastPlayed: ctx.timestamp });
   if (old) ctx.db.profile.identity.update(next);
   else ctx.db.profile.insert(next);
@@ -2523,7 +2636,7 @@ function roundRatings(ctx: Ctx, r: RoomRow, humans: PlayerRow[], winningTeam: nu
   if (rated.length < 2) return out;
   if (r.teams && new Set(rated.map((p) => p.team)).size !== 2) return out;
   const current = rated.map((p) => {
-    const pf = ctx.db.profile.identity.find(ownerOf(ctx, p.identity));
+    const pf = profileFor(ctx, p.identity);
     return { rating: pf?.rating ?? R.RATING_START, ratedRounds: pf?.ratedRounds ?? 0 };
   });
   let changes: number[];
@@ -2904,7 +3017,7 @@ export const checkSeason = spacetimedb.reducer({}, (ctx) => {
 export const setTrail = spacetimedb.reducer({ trail: t.u8() }, (ctx, { trail }) => {
   const want = C.TRAILS[trail];
   if (!want) throw new SenderError('Unknown trail');
-  const level = C.levelOf(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))?.xp ?? 0);
+  const level = C.levelOf(profileFor(ctx, ctx.sender)?.xp ?? 0);
   if (level < want.level) throw new SenderError(`Reach level ${want.level} to unlock the ${want.name} trail`);
   const p = ctx.db.player.identity.find(ctx.sender);
   if (p && p.trail !== trail) ctx.db.player.identity.update({ ...p, trail });
@@ -3034,6 +3147,194 @@ export const unlinkDevice = spacetimedb.reducer({}, (ctx) => {
 });
 
 // ============================================================================
+// Regions
+// ============================================================================
+// Players everywhere keep one progress, on the home server. Other servers (match servers, nearer
+// to some players) only host rounds. A player brings a pass, signed by the home server, saying
+// who they are there and what they have earned; the match server reports each finished round
+// home, where it counts like any other. With no region row a server is simply home to itself.
+
+const PASS_SEC = 15 * 60;
+
+function isMatchServer(ctx: Ctx): boolean {
+  return ctx.db.region.id.find(0)?.role === 'match';
+}
+
+/** The progress that counts for this player here: their own profile, or what their pass said. */
+function profileFor(ctx: Ctx, identity: Identity): ProfileRow | null {
+  if (!isMatchServer(ctx)) return ctx.db.profile.identity.find(ownerOf(ctx, identity)) ?? null;
+  const g = ctx.db.guest.identity.find(identity);
+  if (!g) return null;
+  return { ...newProfile(ctx, identity, g.name), xp: g.xp, wins: g.wins, kills: g.kills, rating: g.rating, ratedRounds: g.ratedRounds, peakRating: g.peakRating, look: g.look };
+}
+
+function queueOutbox(ctx: Ctx, row: Omit<Infer<typeof outbox.rowType>, 'id'>): void {
+  ctx.db.outbox.insert({ ...row, id: 0n });
+}
+
+/** Match server: send a finished round home. Returns the rating the room should now show. */
+function reportRound(ctx: Ctx, identity: Identity, res: RoundResult): number | null {
+  const g = ctx.db.guest.identity.find(identity);
+  if (!g) return null;
+  queueOutbox(ctx, { owner: g.owner, name: res.name, kills: res.kills, deaths: res.deaths, score: res.score, won: res.won, contested: res.contested, rated: res.change !== undefined, change: res.change ?? 0, abandon: false });
+  if (res.change === undefined) return null;
+  const next = { ...g, rating: R.applyChange(g.rating, res.change), ratedRounds: g.ratedRounds + 1 };
+  next.peakRating = R.placed(next.ratedRounds) ? Math.max(next.peakRating, next.rating) : next.peakRating;
+  ctx.db.guest.identity.update(next);
+  return R.placed(next.ratedRounds) ? Math.round(next.rating) : 0;
+}
+
+function reportLeave(ctx: Ctx, identity: Identity, name: string, change: number): void {
+  const g = ctx.db.guest.identity.find(identity);
+  if (!g) return;
+  queueOutbox(ctx, { owner: g.owner, name, kills: 0, deaths: 0, score: 0, won: false, contested: true, rated: true, change, abandon: true });
+  ctx.db.guest.identity.update({ ...g, rating: R.applyChange(g.rating, change), ratedRounds: g.ratedRounds + 1 });
+}
+
+/** Home: a pass for the identity this player has on a match server. */
+export const requestPass = spacetimedb.reducer({ remote: t.string() }, (ctx, { remote }) => {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role === 'match' || !reg.secret) throw new SenderError('This server does not hand out passes');
+  if (!/^[0-9a-f]{64}$/.test(remote)) throw new SenderError('Invalid identity');
+  if (!cooldownOk(ctx, 'linkMicros', 1)) throw new SenderError('Slow down: try again in a moment');
+  const owner = ownerOf(ctx, ctx.sender);
+  const pf = ctx.db.profile.identity.find(owner);
+  const payload = JSON.stringify({
+    o: owner.toHexString(), r: remote, n: pf?.name ?? '', x: pf?.xp ?? 0, w: pf?.wins ?? 0, k: pf?.kills ?? 0,
+    t: pf?.rating ?? R.RATING_START, q: pf?.ratedRounds ?? 0, p: pf?.peakRating ?? R.RATING_START,
+    l: pf ? allowedLook(pf.look, recordOf(ctx, pf)) : 0, e: nowMs(ctx) + PASS_SEC * 1000,
+  });
+  ctx.db.passEv.insert({ to: ctx.sender, pass: `${payload}|${hmacSha256(reg.secret, payload)}` });
+});
+
+/** Match server: show the pass from home. Rounds played here then count there. */
+export const usePass = spacetimedb.reducer({ pass: t.string() }, (ctx, { pass }) => {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role !== 'match') throw new SenderError('This server keeps its own progress');
+  const cut = pass.lastIndexOf('|');
+  const payload = pass.slice(0, cut);
+  if (cut < 0 || pass.length > 2000 || !sameHex(hmacSha256(reg.secret, payload), pass.slice(cut + 1))) throw new SenderError('That pass is not valid');
+  const v = JSON.parse(payload) as { o: string; r: string; n: string; x: number; w: number; k: number; t: number; q: number; p: number; l: number; e: number };
+  if (v.r !== ctx.sender.toHexString()) throw new SenderError('That pass belongs to someone else');
+  if (v.e < nowMs(ctx)) throw new SenderError('That pass has expired');
+  const row = { identity: ctx.sender, owner: v.o, name: v.n, xp: v.x, wins: v.w, kills: v.k, rating: v.t, ratedRounds: v.q, peakRating: v.p, look: v.l };
+  if (ctx.db.guest.identity.find(ctx.sender)) ctx.db.guest.identity.update(row);
+  else ctx.db.guest.insert(row);
+  const p = ctx.db.player.identity.find(ctx.sender);
+  if (p) {
+    const pf = profileFor(ctx, ctx.sender);
+    ctx.db.player.identity.update({ ...p, look: v.l, rating: shownRating(pf), homeId: v.o });
+  }
+});
+
+/** Home: befriend someone met on a match server, by their home identity. */
+export const addFriendById = spacetimedb.reducer({ target: t.string(), name: t.string() }, (ctx, { target, name }) => {
+  if (!/^[0-9a-f]{64}$/.test(target)) throw new SenderError('Invalid player');
+  const them = Identity.fromString(target);
+  const owner = ownerOf(ctx, ctx.sender);
+  if (them.isEqual(owner) || them.isEqual(ctx.sender)) return;
+  const mine = [...ctx.db.friend.owner.filter(owner)];
+  if (mine.some((f) => f.friend.isEqual(them))) return;
+  if (mine.length >= C.FRIENDS_MAX) throw new SenderError(`Friends list is full (${C.FRIENDS_MAX})`);
+  ctx.db.friend.insert({ id: 0n, owner, friend: them, name: cleanName(name) });
+});
+
+/** Home: invite a friend to a room on any server; the code says which. */
+export const inviteToRoom = spacetimedb.reducer({ target: t.identity(), code: t.string(), from: t.string() }, (ctx, { target, code, from }) => {
+  const wanted = validRoomCode(code);
+  if (!wanted) throw new SenderError('Invalid room code');
+  if (target.isEqual(ctx.sender)) return;
+  if (!cooldownOk(ctx, 'inviteMicros', C.INVITE_COOLDOWN_SEC)) throw new SenderError('Slow down: try again in a moment');
+  ctx.db.inviteEv.insert({ to: target, from: cleanName(from), roomCode: wanted });
+});
+
+type OutboxRow = Infer<typeof outbox.rowType>;
+
+/** Home: count a round collected from a match server, like one played here. */
+function applyResult(ctx: Ctx, a: OutboxRow): void {
+  if (!/^[0-9a-f]{64}$/.test(a.owner) || !Number.isFinite(a.change) || Math.abs(a.change) > 100) return;
+  const owner = Identity.fromString(a.owner);
+  const name = cleanName(a.name);
+  if (a.abandon) return creditLeave(ctx, owner, name, a.change);
+  creditRound(ctx, owner, { name, kills: Math.min(a.kills, 500), deaths: a.deaths, score: a.score, won: a.won, contested: a.contested, change: a.rated ? a.change : undefined });
+}
+
+/** Match server: home has collected everything up to `upTo`. */
+export const ackResults = spacetimedb.reducer({ upTo: t.u64() }, (ctx, { upTo }) => {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role !== 'match' || !reg.trusted.split(',').map((x) => x.trim()).includes(ctx.sender.toHexString())) throw new SenderError('Not the home server');
+  for (const row of [...ctx.db.outbox.iter()]) if (row.id <= upTo) ctx.db.outbox.id.delete(row.id);
+});
+
+const PULL_EVERY_SEC = 5;
+
+/** Home: keep collecting while a match server is configured. */
+function startPulling(ctx: Ctx): void {
+  const reg = ctx.db.region.id.find(0);
+  if (!reg || reg.role === 'match' || !reg.peerUrl || ctx.db.pullJob.count() > 0n) return;
+  ctx.db.pullJob.insert({ scheduledId: 0n, scheduledAt: atMicros(nowMicros(ctx) + secToMicros(1)) });
+}
+
+/** Read one SQL result over HTTP into plain objects keyed by column name. */
+function sqlRows(body: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const results = JSON.parse(body) as { schema: { elements: { name: { some?: string } | string }[] }; rows: unknown[][] }[];
+  for (const res of results) {
+    const names = res.schema.elements.map((e) => (typeof e.name === 'string' ? e.name : e.name.some ?? ''));
+    for (const r of res.rows) out.push(Object.fromEntries(names.map((n, i) => [n, r[i]])));
+  }
+  return out;
+}
+
+/** Home: collect finished rounds from the match server, count them, then let it clear them. */
+export const pullResults = spacetimedb.procedure({ onSchedule: pullJob }, { job: pullJob.rowType }, t.unit(), (ctx) => {
+  const reg = ctx.withTx((tx) => tx.db.region.id.find(0));
+  let collected: OutboxRow[] = [];
+  if (reg && reg.role !== 'match' && reg.peerUrl) {
+    try {
+      const res = ctx.http.fetch(`${reg.peerUrl}/v1/database/${reg.peerDb}/sql`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${reg.peerToken}`, 'Content-Type': 'text/plain' },
+        body: `SELECT * FROM outbox WHERE id > ${reg.lastPulled}`,
+      });
+      if (res.status === 200) {
+        collected = sqlRows(res.text()).map((r) => ({
+          id: BigInt(r.id as number | string), owner: String(r.owner), name: String(r.name), kills: Number(r.kills), deaths: Number(r.deaths),
+          score: Number(r.score), won: !!r.won, contested: !!r.contested, rated: !!r.rated, change: Number(r.change), abandon: !!r.abandon,
+        })).sort((a, b) => (a.id < b.id ? -1 : 1));
+      } else console.error(`collect results: ${res.status} ${res.text().slice(0, 200)}`);
+    } catch (e) {
+      console.error(`collect results: ${String(e).slice(0, 200)}`);
+    }
+  }
+  const upTo = ctx.withTx((tx) => {
+    const now = tx.db.region.id.find(0);
+    let last = now?.lastPulled ?? 0n;
+    for (const row of collected) {
+      if (row.id <= last) continue;
+      applyResult(tx as unknown as Ctx, row);
+      last = row.id;
+    }
+    if (now && last !== now.lastPulled) tx.db.region.id.update({ ...now, lastPulled: last });
+    for (const j of [...tx.db.pullJob.iter()]) tx.db.pullJob.scheduledId.delete(j.scheduledId);
+    if (now && now.role !== 'match' && now.peerUrl) tx.db.pullJob.insert({ scheduledId: 0n, scheduledAt: atMicros(tx.timestamp.microsSinceUnixEpoch + secToMicros(PULL_EVERY_SEC)) });
+    return collected.length ? last : 0n;
+  });
+  if (reg && upTo > 0n) {
+    try {
+      ctx.http.fetch(`${reg.peerUrl}/v1/database/${reg.peerDb}/call/ack_results`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${reg.peerToken}`, 'Content-Type': 'application/json' },
+        body: `[${upTo}]`,
+      });
+    } catch {
+      // Cleared next time: the ids are remembered, so nothing counts twice.
+    }
+  }
+  return {};
+});
+
+// ============================================================================
 // Crash reports from browsers
 // ============================================================================
 
@@ -3059,6 +3360,7 @@ export const reportError = spacetimedb.reducer({ place: t.string(), message: t.s
 // ============================================================================
 
 export const onConnect = spacetimedb.clientConnected((ctx) => {
+  startPulling(ctx);
   console.info(`client connected ${ctx.sender.toHexString().slice(0, 8)}`);
   // Still in a room from before (a reopened tab has no saved room code): straight back in.
   const p = ctx.db.player.identity.find(ctx.sender);
