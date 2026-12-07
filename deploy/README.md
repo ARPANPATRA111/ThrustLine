@@ -194,11 +194,12 @@ free and needs no setup beyond publishing.
    ```bash
    SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
    curl -s -X POST https://maincloud.spacetimedb.com/v1/identity   # {"identity": ..., "token": ...}
-   spacetime sql thrustline-global --server maincloud "INSERT INTO region (id, role, secret, code_first, peer_url, peer_db, peer_token, last_pulled, trusted) VALUES (0, 'match', '$SECRET', 'NPQRSTUVWXYZ', '', '', '', 0, '<identity>')"
+   spacetime sql thrustline-global --server maincloud "INSERT INTO region (id, role, secret, code_first, peer_url, peer_db, peer_token, last_pulled, last_hit_micros, trusted) VALUES (0, 'match', '$SECRET', 'NPQRSTUVWXYZ', '', '', '', 0, 0, '<identity>')"
    node scripts/tunnel.mjs   # in another terminal
-   spacetime sql thrustline --server http://127.0.0.1:3100 "INSERT INTO region (id, role, secret, code_first, peer_url, peer_db, peer_token, last_pulled, trusted) VALUES (0, 'home', '$SECRET', 'ABCDEFGHJKM', 'https://maincloud.spacetimedb.com', 'thrustline-global', '<token>', 0, '')"
+   spacetime sql thrustline --server http://127.0.0.1:3100 "INSERT INTO region (id, role, secret, code_first, peer_url, peer_db, peer_token, last_pulled, last_hit_micros, trusted) VALUES (0, 'home', '$SECRET', 'ABCDEFGHJKM', 'https://maincloud.spacetimedb.com', 'thrustline-global', '<token>', 0, 0, '')"
    ```
 
-The home server collects finished rounds from the match server every five seconds over HTTPS, so it
+The home server collects finished rounds from the match server over HTTPS (every 5 s while rounds
+come in, once a minute when it has been quiet for ten minutes), so it
 needs no new public address. A match server checks each player's level, rating and outfit against a
 pass the home server signed with the secret.

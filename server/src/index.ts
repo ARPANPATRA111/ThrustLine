@@ -709,8 +709,9 @@ const region = table(
     peerUrl: t.string(),
     peerDb: t.string(),
     peerToken: t.string(),
-    /** Home: the last result already collected. */
+    /** Home: the last result already collected, and when results last came in. */
     lastPulled: t.u64(),
+    lastHitMicros: t.i64(),
     /** Match servers: the home server's login there (hex), allowed to clear collected results. */
     trusted: t.string(),
   },
@@ -3266,7 +3267,10 @@ export const ackResults = spacetimedb.reducer({ upTo: t.u64() }, (ctx, { upTo })
   for (const row of [...ctx.db.outbox.iter()]) if (row.id <= upTo) ctx.db.outbox.id.delete(row.id);
 });
 
-const PULL_EVERY_SEC = 5;
+/** Collect often while rounds are coming in, rarely once the match server has gone quiet. */
+const PULL_BUSY_SEC = 5;
+const PULL_QUIET_SEC = 60;
+const PULL_QUIET_AFTER_SEC = 600;
 
 /** Home: keep collecting while a match server is configured. */
 function startPulling(ctx: Ctx): void {
@@ -3315,9 +3319,12 @@ export const pullResults = spacetimedb.procedure({ onSchedule: pullJob }, { job:
       applyResult(tx as unknown as Ctx, row);
       last = row.id;
     }
-    if (now && last !== now.lastPulled) tx.db.region.id.update({ ...now, lastPulled: last });
+    const at = tx.timestamp.microsSinceUnixEpoch;
+    const hit = collected.length > 0 ? at : now?.lastHitMicros ?? 0n;
+    if (now && (last !== now.lastPulled || hit !== now.lastHitMicros)) tx.db.region.id.update({ ...now, lastPulled: last, lastHitMicros: hit });
     for (const j of [...tx.db.pullJob.iter()]) tx.db.pullJob.scheduledId.delete(j.scheduledId);
-    if (now && now.role !== 'match' && now.peerUrl) tx.db.pullJob.insert({ scheduledId: 0n, scheduledAt: atMicros(tx.timestamp.microsSinceUnixEpoch + secToMicros(PULL_EVERY_SEC)) });
+    const busy = at - hit < secToMicros(PULL_QUIET_AFTER_SEC);
+    if (now && now.role !== 'match' && now.peerUrl) tx.db.pullJob.insert({ scheduledId: 0n, scheduledAt: atMicros(at + secToMicros(busy ? PULL_BUSY_SEC : PULL_QUIET_SEC)) });
     return collected.length ? last : 0n;
   });
   if (reg && upTo > 0n) {

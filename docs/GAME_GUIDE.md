@@ -420,7 +420,7 @@ are deterministic.
 | `region` | no | how this server takes part in regions: home or match, the shared pass secret, room code letters, the match server to collect results from |
 | `guest` | no | match servers: what each visiting player's pass said (home identity, level, rating, outfit) |
 | `outbox` | yes | match servers: finished rounds waiting for the home server to collect them |
-| `pull_job` | no | home: collects results from the match server every 5 s |
+| `pull_job` | no | home: collects results from the match server (5 s while busy, 60 s when quiet) |
 | `emote_log` | no | per-player emote cooldown |
 | `respawn_job`, `round_end_job`, `lobby_job`, `detonate_job`, `pickup_job`, `airdrop_job`, `hill_job`, `flag_job`, `loadout_job`, `drop_job` | no | one-shot timers |
 | `shot_ev`, `hit_ev`, `kill_ev`, `melee_ev`, `boom_ev`, `pickup_ev`, `emote_ev`, `pong_ev`, `kick_ev`, `notice_ev`, `pass_ev` | yes (event) | broadcast-once events |
@@ -683,7 +683,8 @@ npm run deploy         # typecheck, tests, generate bindings, publish module, bu
   for Asia. `deploy/README.md` is the runbook.
 - Second region: SpacetimeDB Maincloud (database `thrustline-global`, Virginia) hosts matches for
   the Americas and Europe. Players there carry a pass signed by the home server; the home server
-  collects their finished rounds every 5 s, so progress stays in one place. New matches go to the
+  collects their finished rounds (every 5 s while they come in, once a minute when quiet), so
+  progress stays in one place. New matches go to the
   server with the lowest measured ping unless the player picks one in Settings; a room code's first
   letter says which server it is on. Everyone in a room plays on that room's server, so the lobby
   warns when someone there has a high ping.
