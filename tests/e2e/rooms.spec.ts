@@ -99,3 +99,30 @@ test('a round between two people is rated for both, and what one gains the other
   expect(one.rating + two.rating).toBeCloseTo(2000, 3);
   await expect(host.locator('#pf-rank')).toHaveText('Placement 1/5');
 });
+
+test('walking out of a rated round counts as a loss', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const host = await openClient(browser, '', 'Stayer');
+  await host.click('#btn-create');
+  await host.waitForSelector('#scr-lobby:not(.hidden)');
+  await host.click('#seg-round [data-v="120"]');
+  const code = (await host.textContent('#lobby-code'))!.trim();
+  const guest = await openClient(browser, `?room=${code}`, 'Quitter');
+  await expect(host.locator('#lobby-players li.pl')).toHaveCount(2);
+  await host.click('#btn-start');
+  for (const p of [host, guest]) await p.waitForSelector('#scr-game:not(.hidden)');
+  await guest.waitForTimeout(44_000);
+
+  await guest.keyboard.press('Escape');
+  await expect(guest.locator('#menu-leave-warn')).toBeVisible();
+  await guest.click('#btn-menu-leave');
+  await expect.poll(async () => (await myProfile(guest))?.ratedRounds, { timeout: 10_000 }).toBe(1);
+  const left = (await myProfile(guest))!;
+  expect(left.rating).toBeLessThan(1000);
+  expect(await guest.evaluate(() => {
+    const net = (window as any).__tl.net;
+    return net.conn.db.profile.identity.find(net.owner ?? net.identity)?.abandons;
+  })).toBe(1);
+  // The one who stayed has nothing taken.
+  expect((await myProfile(host))?.ratedRounds ?? 0).toBe(0);
+});

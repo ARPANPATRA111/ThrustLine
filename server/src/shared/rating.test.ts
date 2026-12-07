@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { K_NEW, K_SETTLED, PLACEMENT_ROUNDS, RATING_FLOOR, applyChange, expected, ffaChanges, kFactor, placed, teamChanges, tierOf } from './rating';
+import { K_NEW, K_SETTLED, PLACEMENT_ROUNDS, RATING_FLOOR, applyChange, expected, ffaChanges, kFactor, leaverChange, placed, teamChanges, tierOf } from './rating';
 
 const settled = (rating: number) => ({ rating, ratedRounds: 50 });
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -85,5 +85,18 @@ describe('progression', () => {
     expect(tierOf(1000).name).toBe('Silver');
     expect(tierOf(1100).name).toBe('Gold');
     expect(tierOf(2500).name).toBe('Master');
+  });
+});
+
+describe('leaving a rated round', () => {
+  it('costs what finishing last would have', () => {
+    const others = [1000, 1200, 900];
+    const last = ffaChanges([{ ...settled(1000), place: 3 }, ...others.map((r, i) => ({ ...settled(r), place: i }))])[0];
+    expect(leaverChange(settled(1000), others)).toBeCloseTo(last);
+  });
+
+  it('is never a gain, and costs nothing with nobody left to play', () => {
+    expect(leaverChange(settled(1600), [800])).toBeLessThan(0);
+    expect(leaverChange(settled(1000), [])).toBe(0);
   });
 });

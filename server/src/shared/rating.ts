@@ -15,6 +15,8 @@ export const RATED_MIN_SHARE = 0.5;
 export const RATING_BOARD_SIZE = 20;
 /** Quick Play prefers rooms whose players are within this many points of you. */
 export const MATCH_RANGE = 300;
+/** Leaving a rated round after this long in it counts as a loss. */
+export const LEAVE_GRACE_SEC = 30;
 
 export const TIERS = [
   { name: 'Bronze', min: 0, color: '#d08b57' },
@@ -79,6 +81,13 @@ export function teamChanges(players: (Rated & { team: number })[], winner: numbe
     const score = winner === 0 ? 0.5 : winner === p.team ? 1 : 0;
     return kFactor(p.ratedRounds) * (score - expected(ratingOf.get(p.team)!, ratingOf.get(other)!));
   });
+}
+
+/** Leaving a rated round: a loss to every opponent still playing. */
+export function leaverChange(me: Rated, opponents: number[]): number {
+  if (opponents.length === 0) return 0;
+  const sum = opponents.reduce((s, r) => s - expected(me.rating, r), 0);
+  return (kFactor(me.ratedRounds) * sum) / opponents.length;
 }
 
 export function applyChange(rating: number, change: number): number {

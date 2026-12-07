@@ -399,6 +399,7 @@ export const Profile = __t.object("Profile", {
   rating: __t.f32(),
   ratedRounds: __t.u32(),
   peakRating: __t.f32(),
+  abandons: __t.u32(),
 });
 export type Profile = __Infer<typeof Profile>;
 

@@ -735,3 +735,5 @@ kbd.wide { min-width: 110px; }
   .home-grid { grid-template-columns: 1fr; align-content: center; }
   .lobby-grid { grid-template-columns: 1fr; }
 }
+
+.menu-card .warn { color: #ffb35c; margin: 0; text-align: center; }

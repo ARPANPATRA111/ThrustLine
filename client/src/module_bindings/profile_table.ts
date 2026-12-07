@@ -25,4 +25,5 @@ export default __t.row({
   rating: __t.f32(),
   ratedRounds: __t.u32().name("rated_rounds"),
   peakRating: __t.f32().name("peak_rating"),
+  abandons: __t.u32(),
 });

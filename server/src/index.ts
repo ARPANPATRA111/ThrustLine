@@ -419,6 +419,8 @@ const profile = table(
     rating: t.f32().default(R.RATING_START),
     ratedRounds: t.u32().default(0),
     peakRating: t.f32().default(R.RATING_START),
+    /** Rated rounds left early, each counted as a loss. */
+    abandons: t.u32().default(0),
   },
 );
 
@@ -1431,7 +1433,7 @@ export const createRoom = spacetimedb.reducer(
     if (!validRoundSec(roundSec, dev)) throw new SenderError('Invalid round length');
     // Creating, leaving and creating again churns rooms and pickup rows; one room per 5 s is plenty.
     if (!throttleOk(ctx, 'room', secToMicros(C.ROOM_CREATE_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a few seconds');
-    removePlayer(ctx, ctx.sender); // leave any current room first
+    walkOut(ctx, ctx.sender); // leave any current room first
     openRoom(ctx, name, mode, roundSec, dev, false);
   },
 );
@@ -1464,7 +1466,7 @@ export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }
   }
   const current = ctx.db.player.identity.find(ctx.sender);
   if (current && best && current.roomId === best.id) return;
-  removePlayer(ctx, ctx.sender);
+  walkOut(ctx, ctx.sender);
   if (best) {
     makeRoomForHuman(ctx, best);
     joinInProgress(ctx, best, name, false);
@@ -1491,7 +1493,7 @@ export const joinRoom = spacetimedb.reducer(
     }
     if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
     if (bot ? roomPlayers(ctx, r.id).length >= C.MAX_PLAYERS : !makeRoomForHuman(ctx, r)) throw new SenderError('Room is full');
-    removePlayer(ctx, ctx.sender);
+    walkOut(ctx, ctx.sender);
     joinInProgress(ctx, r, name, bot);
   },
 );
@@ -1505,7 +1507,7 @@ export const setRoomListed = spacetimedb.reducer({ listed: t.bool() }, (ctx, { l
 });
 
 export const leaveRoom = spacetimedb.reducer((ctx) => {
-  removePlayer(ctx, ctx.sender);
+  walkOut(ctx, ctx.sender);
 });
 
 /** Host only: remove a player (or CPU) from the room; they can't rejoin this room. */
@@ -2273,7 +2275,7 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
     const owner = ownerOf(ctx, p.identity);
     const gain = C.roundXp(p.kills, won) + advanceChallenges(ctx, owner, { kills: p.kills, deaths: p.deaths, score: p.score, won });
     const old = ctx.db.profile.identity.find(owner);
-    const base: ProfileRow = old ?? { identity: owner, name: p.name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season, seasonScore: 0, lastPlayed: ctx.timestamp, rating: R.RATING_START, ratedRounds: 0, peakRating: R.RATING_START };
+    const base = old ?? newProfile(ctx, owner, p.name);
     const change = ratingChanges.get(owner.toHexString());
     ratingChanges.delete(owner.toHexString());
     const rating = change === undefined ? base.rating : R.applyChange(base.rating, change);
@@ -2302,6 +2304,48 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
       if (row) ctx.db.player.identity.update({ ...row, rating: shownRating(next) });
     }
   }
+}
+
+function newProfile(ctx: Ctx, owner: Identity, name: string): ProfileRow {
+  return {
+    identity: owner, name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season: C.seasonOf(nowMs(ctx)), seasonScore: 0,
+    lastPlayed: ctx.timestamp, rating: R.RATING_START, ratedRounds: 0, peakRating: R.RATING_START, abandons: 0,
+  };
+}
+
+/**
+ * Walking out of a rated round counts as a loss to everyone still in it. A few seconds in, or a
+ * round with no other person to beat, costs nothing.
+ */
+function penalizeLeaver(ctx: Ctx, identity: Identity): void {
+  const p = ctx.db.player.identity.find(identity);
+  if (!p || p.isBot) return;
+  const r = ctx.db.room.id.find(p.roomId);
+  if (!r || r.dev || r.state !== ROOM_PLAYING) return;
+  const now = nowMicros(ctx);
+  const joined = p.joinedAt.microsSinceUnixEpoch;
+  const from = joined > r.startedAtMicros ? joined : r.startedAtMicros;
+  if (now - from < secToMicros(R.LEAVE_GRACE_SEC)) return;
+  const owner = ownerOf(ctx, identity);
+  const ratingOf = (q: PlayerRow) => ctx.db.profile.identity.find(ownerOf(ctx, q.identity))?.rating ?? R.RATING_START;
+  const opponents = roomPlayers(ctx, r.id)
+    .filter((q) => !q.isBot && q.connected && !ownerOf(ctx, q.identity).isEqual(owner))
+    .filter((q) => !r.teams || q.team !== p.team)
+    .map(ratingOf);
+  if (opponents.length === 0) return;
+  const old = ctx.db.profile.identity.find(owner);
+  const base = old ?? newProfile(ctx, owner, p.name);
+  const rating = R.applyChange(base.rating, R.leaverChange(base, opponents));
+  const next: ProfileRow = { ...base, rating, ratedRounds: base.ratedRounds + 1, abandons: base.abandons + 1, lastPlayed: ctx.timestamp };
+  if (old) ctx.db.profile.identity.update(next);
+  else ctx.db.profile.insert(next);
+  postRating(ctx, next);
+}
+
+/** Leave the current room of one's own accord (not kicked or suspended). */
+function walkOut(ctx: Ctx, identity: Identity): void {
+  penalizeLeaver(ctx, identity);
+  removePlayer(ctx, identity);
 }
 
 /** Higher score first, then more kills, then fewer deaths. */
@@ -2402,6 +2446,7 @@ export const registerTransfer = spacetimedb.reducer({ key: t.string() }, (ctx, {
       rating: mine?.rating ?? R.RATING_START,
       ratedRounds: mine?.ratedRounds ?? 0,
       peakRating: mine?.peakRating ?? R.RATING_START,
+      abandons: mine?.abandons ?? 0,
     };
     if (mine) ctx.db.profile.identity.update(merged);
     else ctx.db.profile.insert(merged);
@@ -2521,7 +2566,7 @@ export const hillTick = spacetimedb.reducer({ onSchedule: hillJob }, { job: hill
 export const dropPlayer = spacetimedb.reducer({ onSchedule: dropJob }, { job: dropJob.rowType }, (ctx, { job }) => {
   if (!ctx.senderAuth.isInternal) throw new SenderError('Scheduler only');
   const p = ctx.db.player.identity.find(job.identity);
-  if (p && !p.connected) removePlayer(ctx, job.identity);
+  if (p && !p.connected) walkOut(ctx, job.identity);
 });
 
 export const detonate = spacetimedb.reducer({ onSchedule: detonateJob }, { job: detonateJob.rowType }, (ctx, { job }) => {
@@ -2728,6 +2773,7 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
       rating: rated.rating,
       ratedRounds: rated.ratedRounds,
       peakRating: Math.max(theirs.peakRating, mine.peakRating),
+      abandons: rated.abandons,
       xp: theirs.xp + mine.xp,
       kills: theirs.kills + mine.kills,
       deaths: theirs.deaths + mine.deaths,

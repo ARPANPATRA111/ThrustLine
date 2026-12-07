@@ -9,7 +9,7 @@ import { Application } from 'pixi.js';
 import * as C from '@shared/config';
 import { MAP_NAMES } from '@shared/map';
 import { GRENADES, PRIMARIES, effectiveNade, nadeOptions } from '@shared/weapons';
-import { PLACEMENT_ROUNDS, placed, tierOf } from '@shared/rating';
+import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, placed, tierOf } from '@shared/rating';
 import type { Player, Profile, RatingBoard, Room, SeasonBoard } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
 import { TimeSync } from './net/timesync';
@@ -292,7 +292,7 @@ async function boot(): Promise<void> {
       $('rank-card').innerHTML = `<b>${rankText(p.rating, p.ratedRounds)}</b><small>Your rank shows after ${PLACEMENT_ROUNDS} rated rounds.</small>`;
     } else {
       const t = tierOf(p.rating);
-      $('rank-card').innerHTML = `<b style="color:${t.color}">${t.name}</b><span class="rank-num">${Math.round(p.rating)}</span><small>Best ${Math.round(p.peakRating)} · ${p.ratedRounds} rated rounds</small>`;
+      $('rank-card').innerHTML = `<b style="color:${t.color}">${t.name}</b><span class="rank-num">${Math.round(p.rating)}</span><small>Best ${Math.round(p.peakRating)} · ${p.ratedRounds} rated rounds${p.abandons ? ` · left ${p.abandons}` : ''}</small>`;
     }
     const rows = [...ladderRows].sort((a, b) => b.rating - a.rating);
     $('ladder-empty').classList.toggle('hidden', rows.length > 0);
@@ -373,7 +373,8 @@ async function boot(): Promise<void> {
       if (old && p.ratedRounds > old.ratedRounds) {
         const change = Math.round(p.rating) - Math.round(old.rating);
         const tier = tierOf(p.rating);
-        if (!placed(p.ratedRounds)) toast(`Placement round ${p.ratedRounds} of ${PLACEMENT_ROUNDS} done`, 'info');
+        if (p.abandons > old.abandons) toast(`Left a rated round: counted as a loss (${change >= 0 ? '+' : ''}${change})`);
+        else if (!placed(p.ratedRounds)) toast(`Placement round ${p.ratedRounds} of ${PLACEMENT_ROUNDS} done`, 'info');
         else if (!placed(old.ratedRounds)) { audio.play('sting', 0.6); toast(`Placed: ${tier.name} ${Math.round(p.rating)}`, 'info'); }
         else if (tier.min > tierOf(old.rating).min) { audio.play('sting', 0.6); toast(`Promoted to ${tier.name}! Rating ${Math.round(p.rating)}`, 'info'); }
         else toast(`Rating ${change >= 0 ? '+' : ''}${change} · ${tier.name} ${Math.round(p.rating)}`, 'info');
@@ -885,9 +886,19 @@ async function boot(): Promise<void> {
   });
 
   // ---------------------------------------------------------------- menu & settings
+  /** Would leaving now count as a loss? Mirrors penalizeLeaver on the server. */
+  const leavingCosts = () => {
+    const room = myRoom();
+    const me = myRow();
+    if (!room || !me || room.dev || room.state !== 1 || watching) return false;
+    const from = Math.max(Number(me.joinedAt.microsSinceUnixEpoch), Number(room.startedAtMicros)) / 1000;
+    if (time.serverNow() - from < LEAVE_GRACE_SEC * 1000) return false;
+    return roomPlayers().some((p) => !p.isBot && p.connected && p.identity.toHexString() !== net.myKey && (!room.teams || p.team !== me.team));
+  };
   const openMenu = (open: boolean) => {
     menuOpen = open;
     showOverlay('scr-menu', open);
+    $('menu-leave-warn').classList.toggle('hidden', !open || !leavingCosts());
     if (open) {
       input.reset();
       setEmoteOpen(false);
