@@ -272,7 +272,8 @@ A shot is a ray, not a flying bullet. For each pellet:
 | Sniper | 100 | 0.85/s | one clean body hit kills; no spread when still |
 | Knife | 55 | 2/s | server finds targets: within 72 px and ±70° |
 | Frag | up to 100 | — | 1.5 s fuse, bounces, linear falloff to 0 at 170 px, half on yourself |
-| Railgun | 150 | 0.9/s | airdrop only, 3 shots, pierces bodies but not walls |
+| Railgun | 120 | 1/s | airdrop only, 4 shots, pierces bodies but not walls; everyone sees its laser sight |
+| Rocket | 100 direct, up to 80 splash | 1.1/s | airdrop only, 4 rockets at 1000 px/s, burst on the first wall or body; half damage to yourself |
 
 ### Grenades are deterministic (`server/src/shared/grenade.ts`)
 
@@ -399,25 +400,30 @@ are deterministic.
 
 | Table | Public? | Holds |
 | --- | --- | --- |
-| `room` | yes | code, host, state (lobby / playing / ended / loadout), mode, round length, teams flag, house rules, match options, map, Quick Play flag, public flag, round times |
+| `room` | yes | code, host, state (lobby / playing / ended / loadout), mode, round length, teams flag, house rules, match options, map, Quick Play flag, public flag, duel flag, round times |
 | `room_listing` | yes | one row per public room (Quick Play, or listed by its host): code, host name, state, people, CPUs, map, objective, average rating. Clients read this instead of `room`, so private codes stay private |
-| `player` | yes | name, colour, team, alive, HP, shield, railgun shots, grenade type, EMP timer, life id, kills, deaths, score, streak, weapon, ammo, timers, correction, ping, connected flag |
+| `player` | yes | name, colour, team, alive, HP, shield, airdrop weapon and shots, grenade type, EMP timer, life id, kills, deaths, score, streak, weapon, ammo, timers, correction, ping, connected flag, outfit, home identity (match servers) |
 | `pstate` | yes | position, velocity, aim, flags, sender timestamp (hot, 20 Hz) |
 | `pmeta` | no | anti-cheat bookkeeping: last sync, previous position, fire times, position history, time debt, movement credit, connection id |
 | `throttle` | no | per-identity limits on creating rooms, joining and pings |
-| `pickup` | yes | crate kind, tile, when it becomes available again |
+| `pickup` | yes | crate kind, tile, when it becomes available again, the weapon inside an airdrop |
 | `grenade` | yes | owner, type, start position and velocity, throw time, fuse, zero-g flag |
 | `hill` | yes | King of the Hill: live zone, who holds it, when it moves |
 | `flag` | yes | Capture the Flag: state, carrier, resting place, return time, captures |
-| `profile` | yes | **permanent**: XP, lifetime stats, season points, rating, rated rounds, best rating |
+| `profile` | yes | **permanent**: XP, lifetime stats, season points, rating, rated rounds, best rating, rounds left early, outfit, ranked season and its best rating |
+| `trophy` | yes | **permanent**: the rank each player finished each ranked season at |
 | `rating_board` | yes | **permanent**: top 20 ratings among players past placement |
 | `season_board` | yes | **permanent**: top 20 of the current season |
 | `transfer_key` | no | **permanent**: each player's secret for claiming their progress on a new server |
 | `legacy_profile` | no | profiles imported from an old server, waiting for their key |
 | `kicked` | no | who the host removed from which room |
+| `region` | no | how this server takes part in regions: home or match, the shared pass secret, room code letters, the match server to collect results from |
+| `guest` | no | match servers: what each visiting player's pass said (home identity, level, rating, outfit) |
+| `outbox` | yes | match servers: finished rounds waiting for the home server to collect them |
+| `pull_job` | no | home: collects results from the match server every 5 s |
 | `emote_log` | no | per-player emote cooldown |
 | `respawn_job`, `round_end_job`, `lobby_job`, `detonate_job`, `pickup_job`, `airdrop_job`, `hill_job`, `flag_job`, `loadout_job`, `drop_job` | no | one-shot timers |
-| `shot_ev`, `hit_ev`, `kill_ev`, `melee_ev`, `boom_ev`, `pickup_ev`, `emote_ev`, `pong_ev`, `kick_ev`, `notice_ev` | yes (event) | broadcast-once events |
+| `shot_ev`, `hit_ev`, `kill_ev`, `melee_ev`, `boom_ev`, `pickup_ev`, `emote_ev`, `pong_ev`, `kick_ev`, `notice_ev`, `pass_ev` | yes (event) | broadcast-once events |
 
 **Reducers**: `createRoom`, `quickPlay`, `joinRoom`, `leaveRoom`, `kickPlayer`, `updateRoomSettings`,
 `switchTeam`, `movePlayerTeam`, `backToLobby`, `startRound`, `choosePrimary`, `chooseGrenade`, `emote`,
@@ -495,7 +501,22 @@ Sudden death is off in this objective, since the bases sit low.
 in progress get 4 s on the deploy screen. The client saves the last pick and restores it in new rooms.
 
 **Power-ups**: a shield (+50) takes weapon damage before HP; acid ignores it. An airdrop lands every
-minute with a railgun: 150 damage, three shots, pierces bodies but not walls.
+minute with a railgun or a rocket launcher (see the weapon table). Rockets and impact grenades
+burst on the first body they meet: each player's own packets report contacts as they happen, and
+when one bursts the server also sweeps its flight against everyone's recent positions.
+
+**Duels**: 1v1 rooms, first to 5 kills in 3 minutes, 3 s respawns, the opponent always on the
+radar. A player waiting alone plays a CPU; the second person to join removes it and a fresh round
+starts. If one leaves mid-round the round ends for the other, who waits again.
+
+**Leaving a rated round** after 30 s counts as a loss to every person still in it (to the other
+team in team rounds).
+
+**Ranked seasons and the locker**: each calendar month is a ranked season. When a player next
+plays or connects after it ends, their best rating that season becomes a medal (`trophy`) and the
+rating moves halfway back to 1000. Wearables (`shared/cosmetics.ts`) fill five slots (head, eyes,
+suit, boots, medal), unlock by level, wins, kills, highest rank and season medals, and are packed
+six bits per slot into one number on the profile and the player row.
 
 **Spawns** (`shared/spawn.ts`): drop spawns under the rising acid or within 200 px of where you died, rank the rest by
 distance to the nearest living enemy (farthest first), pick randomly among the top 3. Round start
@@ -657,12 +678,16 @@ npm run deploy         # typecheck, tests, generate bindings, publish module, bu
 ```
 
 - Client: static files on **Vercel** (https://thrustline-drab.vercel.app).
-- Server (live today): **SpacetimeDB Maincloud** (database `thrustline-zhtm`, Virginia, USA,
-  ~250 ms ping from India). `client/.env.production` names the server and `npm run deploy`
-  publishes to it.
-- Prepared but **not done yet**: moving to a self-hosted SpacetimeDB in India (~25–40 ms). The
-  runbook is `deploy/README.md`. Tokens do not transfer between servers, so players' progress moves
-  with a private key in their browser (`scripts/move-data.mjs`, `registerTransfer`).
+- Home server: a self-hosted SpacetimeDB on an Oracle Cloud Always Free VM in Hyderabad
+  (database `thrustline`, ~40 ms from India). It keeps every player's progress and hosts matches
+  for Asia. `deploy/README.md` is the runbook.
+- Second region: SpacetimeDB Maincloud (database `thrustline-global`, Virginia) hosts matches for
+  the Americas and Europe. Players there carry a pass signed by the home server; the home server
+  collects their finished rounds every 5 s, so progress stays in one place. New matches go to the
+  server with the lowest measured ping unless the player picks one in Settings; a room code's first
+  letter says which server it is on. Everyone in a room plays on that room's server, so the lobby
+  warns when someone there has a high ping.
+- `npm run deploy` publishes to every server in `VITE_REGIONS` (`client/.env.production`).
 - Schema changes must migrate in place: `profile` and `season_board` are permanent, so never pass
   `--delete-data` to production. Add new tables, or add columns at the end of a table with `.default()`.
 - Android: `android/` is the Google Play app, a Trusted Web Activity that opens the site in Chrome,

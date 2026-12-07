@@ -34,7 +34,9 @@ import {
 } from "spacetimedb";
 
 // Import all reducer arg schemas
+import AckResultsReducer from "./ack_results_reducer";
 import AddFriendReducer from "./add_friend_reducer";
+import AddFriendByIdReducer from "./add_friend_by_id_reducer";
 import BackToLobbyReducer from "./back_to_lobby_reducer";
 import CheckSeasonReducer from "./check_season_reducer";
 import ChooseGrenadeReducer from "./choose_grenade_reducer";
@@ -45,6 +47,7 @@ import DevTeleportReducer from "./dev_teleport_reducer";
 import DuelReducer from "./duel_reducer";
 import EmoteReducer from "./emote_reducer";
 import InvitePlayerReducer from "./invite_player_reducer";
+import InviteToRoomReducer from "./invite_to_room_reducer";
 import JoinRoomReducer from "./join_room_reducer";
 import KickPlayerReducer from "./kick_player_reducer";
 import LeaveRoomReducer from "./leave_room_reducer";
@@ -56,6 +59,7 @@ import RegisterTransferReducer from "./register_transfer_reducer";
 import RemoveFriendReducer from "./remove_friend_reducer";
 import ReportErrorReducer from "./report_error_reducer";
 import ReportPlayerReducer from "./report_player_reducer";
+import RequestPassReducer from "./request_pass_reducer";
 import SetLinkCodeReducer from "./set_link_code_reducer";
 import SetLookReducer from "./set_look_reducer";
 import SetRoomListedReducer from "./set_room_listed_reducer";
@@ -66,6 +70,7 @@ import SyncReducer from "./sync_reducer";
 import UnlinkDeviceReducer from "./unlink_device_reducer";
 import UpdateRoomSettingsReducer from "./update_room_settings_reducer";
 import UseLinkCodeReducer from "./use_link_code_reducer";
+import UsePassReducer from "./use_pass_reducer";
 
 // Import all procedure arg schemas
 
@@ -85,6 +90,8 @@ import KickEvRow from "./kick_ev_table";
 import KillEvRow from "./kill_ev_table";
 import MeleeEvRow from "./melee_ev_table";
 import NoticeEvRow from "./notice_ev_table";
+import OutboxRow from "./outbox_table";
+import PassEvRow from "./pass_ev_table";
 import PickupRow from "./pickup_table";
 import PickupEvRow from "./pickup_ev_table";
 import PlayerRow from "./player_table";
@@ -255,6 +262,25 @@ const tablesSchema = __schema({
     ],
     event: true,
   }, NoticeEvRow),
+  outbox: __table({
+    name: 'outbox',
+    indexes: [
+      { accessor: 'id', name: 'outbox_id_idx_btree', algorithm: 'btree', columns: [
+        'id',
+      ] },
+    ],
+    constraints: [
+      { name: 'outbox_id_key', constraint: 'unique', columns: ['id'] },
+    ],
+  }, OutboxRow),
+  passEv: __table({
+    name: 'pass_ev',
+    indexes: [
+    ],
+    constraints: [
+    ],
+    event: true,
+  }, PassEvRow),
   pickup: __table({
     name: 'pickup',
     indexes: [
@@ -398,7 +424,9 @@ const tablesSchema = __schema({
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
+  __reducerSchema("ack_results", AckResultsReducer),
   __reducerSchema("add_friend", AddFriendReducer),
+  __reducerSchema("add_friend_by_id", AddFriendByIdReducer),
   __reducerSchema("back_to_lobby", BackToLobbyReducer),
   __reducerSchema("check_season", CheckSeasonReducer),
   __reducerSchema("choose_grenade", ChooseGrenadeReducer),
@@ -409,6 +437,7 @@ const reducersSchema = __reducers(
   __reducerSchema("duel", DuelReducer),
   __reducerSchema("emote", EmoteReducer),
   __reducerSchema("invite_player", InvitePlayerReducer),
+  __reducerSchema("invite_to_room", InviteToRoomReducer),
   __reducerSchema("join_room", JoinRoomReducer),
   __reducerSchema("kick_player", KickPlayerReducer),
   __reducerSchema("leave_room", LeaveRoomReducer),
@@ -420,6 +449,7 @@ const reducersSchema = __reducers(
   __reducerSchema("remove_friend", RemoveFriendReducer),
   __reducerSchema("report_error", ReportErrorReducer),
   __reducerSchema("report_player", ReportPlayerReducer),
+  __reducerSchema("request_pass", RequestPassReducer),
   __reducerSchema("set_link_code", SetLinkCodeReducer),
   __reducerSchema("set_look", SetLookReducer),
   __reducerSchema("set_room_listed", SetRoomListedReducer),
@@ -430,6 +460,7 @@ const reducersSchema = __reducers(
   __reducerSchema("unlink_device", UnlinkDeviceReducer),
   __reducerSchema("update_room_settings", UpdateRoomSettingsReducer),
   __reducerSchema("use_link_code", UseLinkCodeReducer),
+  __reducerSchema("use_pass", UsePassReducer),
 );
 
 /** The schema information for all procedures in this module. This is defined the same way as the procedures would have been defined in the server. */

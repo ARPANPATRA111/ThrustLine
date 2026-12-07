@@ -9,7 +9,8 @@ refineries above an acid sea.
 ![Gameplay](docs/screenshots/gameplay.png)
 
 Press **Quick Play** to join a public match at once: CPU players fill empty seats and rounds run
-back to back. **Browse rooms** lists every public match with its players, so you can pick one. To
+back to back. **1v1 Duel** finds one opponent near your rating; you warm up against a CPU until
+someone arrives. **Browse** lists every public match with its players, so you can pick one. To
 play with friends, **Create room** and send the invite link from the lobby; anyone who opens it lands
 in your room. Switch on **Public room** in the lobby to let strangers find it too. There is no sign-up. Your level and season points stay with your
 browser, and if your connection drops, your slot and score are held for 30 seconds.
@@ -65,7 +66,9 @@ you until you die. Quick Play rotates the maps and objectives.
 - **Bounty:** a 3-kill streak makes you glow gold and worth +50 to whoever stops you.
 - **Frenzy:** in the last minute damage is ×1.5 and fuel refills twice as fast. In the last 30 s
   the acid rises from the floor.
-- **Pickups:** health, shields, ammo and grenade crates, and a railgun airdrop every minute.
+- **Pickups:** health, shields, ammo and grenade crates, and an airdrop every minute with a railgun
+  (pierces bodies, and everyone sees its laser sight) or a rocket launcher (bursts on impact; try a
+  rocket jump).
 - **Radar:** an enemy shows on the minimap only for a few seconds after they fire.
 - **CPU players:** three skill levels with human limits. They join as real clients and obey the
   same server rules.
@@ -73,11 +76,16 @@ you until you die. Quick Play rotates the maps and objectives.
   season board lists the top 20.
 - **Ranked rating:** an Elo rating moves after every round played against other people, by where
   you finish against them. After five placement rounds it shows as a rank from Bronze to Master,
-  beside your name and on a top-20 ladder. Quick Play prefers rooms near your rating.
+  beside your name and on a top-20 ladder. Quick Play prefers rooms near your rating. Leaving a
+  rated round after 30 seconds counts as a loss. Each calendar month is a ranked season: your best
+  rank earns a medal to wear, then ratings ease halfway back to 1000.
+- **Locker:** hats, glasses, suits, boots and medals, unlocked by level, wins, kills and rank.
+- **Duels:** 1v1, first to five kills, opponent always on the radar.
 - **Daily challenges and trails:** three challenges a day pay extra XP, and levels unlock jetpack
   trails.
 - **Friends and spectating:** add people from the lobby or scoreboard and invite them back later;
-  anyone can watch a room by entering its code and pressing the eye button. After a Quick Play
+  anyone can watch a room by entering its code and pressing the eye button. When the player you
+  watch dies, a replay shows how, then the view follows whoever got them. After a Quick Play
   round, "Play again with this group" invites everyone into a new room.
 - **Killcam and training:** a short replay from your killer's side before the respawn screen, and
   a two-minute training round with a checklist for new players.
@@ -131,9 +139,11 @@ the client from the repo root (see `vercel.json`).
 and season points. Schema changes must migrate in place: add new tables, or add columns to the end
 of a table with `.default()`. Try a change on a throwaway local database first.
 
-Maincloud runs in Virginia, about 250 ms from India, and the netcode is built to stay fair at that
-latency. [deploy/README.md](deploy/README.md) is the runbook for moving to your own server, closer
-to the players, with every player's level carried across.
+The home server (an Oracle Cloud VM in Hyderabad) keeps every player's progress and hosts matches
+for Asia. Maincloud (Virginia) can host matches for the Americas and Europe as a second region:
+players there get a nearby server and their rounds still count at home. `npm run deploy` publishes
+to every server in `VITE_REGIONS`; [deploy/README.md](deploy/README.md) explains the one-time
+region setup and the move between servers.
 
 ### Offline LAN fallback
 

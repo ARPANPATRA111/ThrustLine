@@ -172,3 +172,33 @@ up when nobody is playing:
   it from the Actions tab if that happens.
 
 Check the CPU graph under **Instance → Monitoring** after a week: it should sit above 20%.
+
+## A second region
+
+Players far from the home server can play on a match server near them. Their rounds still count
+on the home server, which keeps all progress. Any SpacetimeDB server works; Maincloud (Virginia) is
+free and needs no setup beyond publishing.
+
+1. Add the region to `VITE_REGIONS` in `client/.env.production`. The first entry is home and must
+   match `VITE_STDB_URI` and `VITE_STDB_DB`. `codeFirst` splits room codes between servers, so an
+   invite link says where its room is:
+
+   ```
+   VITE_REGIONS='[{"id":"in","name":"India","uri":"https://<home-host>","db":"thrustline","codeFirst":"ABCDEFGHJKM"},{"id":"us","name":"US East","uri":"https://maincloud.spacetimedb.com","db":"thrustline-global","codeFirst":"NPQRSTUVWXYZ"}]'
+   ```
+
+2. `npm run deploy` publishes to every server in the list.
+3. Make a shared secret and a login for the home server on the match server, then configure both.
+   Keep the secret and the token out of the repository.
+
+   ```bash
+   SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+   curl -s -X POST https://maincloud.spacetimedb.com/v1/identity   # {"identity": ..., "token": ...}
+   spacetime sql thrustline-global --server maincloud "INSERT INTO region (id, role, secret, code_first, peer_url, peer_db, peer_token, last_pulled, trusted) VALUES (0, 'match', '$SECRET', 'NPQRSTUVWXYZ', '', '', '', 0, '<identity>')"
+   node scripts/tunnel.mjs   # in another terminal
+   spacetime sql thrustline --server http://127.0.0.1:3100 "INSERT INTO region (id, role, secret, code_first, peer_url, peer_db, peer_token, last_pulled, trusted) VALUES (0, 'home', '$SECRET', 'ABCDEFGHJKM', 'https://maincloud.spacetimedb.com', 'thrustline-global', '<token>', 0, '')"
+   ```
+
+The home server collects finished rounds from the match server every five seconds over HTTPS, so it
+needs no new public address. A match server checks each player's level, rating and outfit against a
+pass the home server signed with the secret.

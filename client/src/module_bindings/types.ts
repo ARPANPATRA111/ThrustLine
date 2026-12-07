@@ -158,6 +158,20 @@ export const Grenade = __t.object("Grenade", {
 });
 export type Grenade = __Infer<typeof Grenade>;
 
+export const Guest = __t.object("Guest", {
+  identity: __t.identity(),
+  owner: __t.string(),
+  name: __t.string(),
+  xp: __t.u32(),
+  wins: __t.u32(),
+  kills: __t.u32(),
+  rating: __t.f32(),
+  ratedRounds: __t.u32(),
+  peakRating: __t.f32(),
+  look: __t.u32(),
+});
+export type Guest = __Infer<typeof Guest>;
+
 export const Hill = __t.object("Hill", {
   roomId: __t.u64(),
   idx: __t.u8(),
@@ -287,6 +301,27 @@ export const NoticeEv = __t.object("NoticeEv", {
 });
 export type NoticeEv = __Infer<typeof NoticeEv>;
 
+export const Outbox = __t.object("Outbox", {
+  id: __t.u64(),
+  owner: __t.string(),
+  name: __t.string(),
+  kills: __t.u32(),
+  deaths: __t.u32(),
+  score: __t.i32(),
+  won: __t.bool(),
+  contested: __t.bool(),
+  rated: __t.bool(),
+  change: __t.f32(),
+  abandon: __t.bool(),
+});
+export type Outbox = __Infer<typeof Outbox>;
+
+export const PassEv = __t.object("PassEv", {
+  to: __t.identity(),
+  pass: __t.string(),
+});
+export type PassEv = __Infer<typeof PassEv>;
+
 export const Pickup = __t.object("Pickup", {
   id: __t.u64(),
   roomId: __t.u64(),
@@ -352,6 +387,7 @@ export const Player = __t.object("Player", {
   rating: __t.u16(),
   powerWeapon: __t.u8(),
   look: __t.u32(),
+  homeId: __t.string(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -426,6 +462,12 @@ export const Pstate = __t.object("Pstate", {
 });
 export type Pstate = __Infer<typeof Pstate>;
 
+export const PullJob = __t.object("PullJob", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+});
+export type PullJob = __Infer<typeof PullJob>;
+
 export const RatingBoard = __t.object("RatingBoard", {
   identity: __t.identity(),
   name: __t.string(),
@@ -434,6 +476,19 @@ export const RatingBoard = __t.object("RatingBoard", {
   season: __t.u32(),
 });
 export type RatingBoard = __Infer<typeof RatingBoard>;
+
+export const Region = __t.object("Region", {
+  id: __t.u8(),
+  role: __t.string(),
+  secret: __t.string(),
+  codeFirst: __t.string(),
+  peerUrl: __t.string(),
+  peerDb: __t.string(),
+  peerToken: __t.string(),
+  lastPulled: __t.u64(),
+  trusted: __t.string(),
+});
+export type Region = __Infer<typeof Region>;
 
 export const Report = __t.object("Report", {
   id: __t.u64(),

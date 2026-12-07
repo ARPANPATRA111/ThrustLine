@@ -93,7 +93,7 @@
         <div class="card home-card">
           <div class="name-head">
             <label class="lbl" for="in-name">Your callsign</label>
-            <div id="profile-chip" class="profile-chip hidden"><b id="pf-rank" class="pf-rank hidden"></b><b id="pf-level">LV 1</b><span class="pf-bar"><i id="pf-fill"></i></span></div>
+            <button id="region-chip" type="button" class="region-chip hidden" title="Server for new matches"></button><div id="profile-chip" class="profile-chip hidden"><b id="pf-rank" class="pf-rank hidden"></b><b id="pf-level">LV 1</b><span class="pf-bar"><i id="pf-fill"></i></span></div>
           </div>
           <div class="field-row">
             <input id="in-name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Callsign" />
@@ -140,6 +140,7 @@
         <div class="card players-card">
           <div class="card-title"><svg class="ic"><use href="#i-users" /></svg>Players<span id="lobby-count" class="count">1/12</span></div>
           <ul id="lobby-players" class="plist"></ul>
+          <p id="lobby-lag" class="muted small hidden"></p>
           <label id="tog-listed" class="tog listed-tog hidden" title="Anyone can find and join a public room from Browse rooms"><input id="chk-listed" type="checkbox" /><span class="sw"></span><svg class="ic"><use href="#i-globe" /></svg><span id="listed-label">Public room</span></label>
           <button id="btn-invite-friends" class="btn ghost sm hidden"><svg class="ic"><use href="#i-friend" /></svg>Invite friends</button>
           <button id="btn-switch-team" class="btn secondary sm hidden"><svg class="ic"><use href="#i-swap" /></svg>Switch team</button>
@@ -355,6 +356,7 @@
           <label class="slider">Camera shake<input id="set-shake" type="range" min="0" max="1" step="0.05" /></label>
           <label class="slider">Particles<input id="set-particles" type="range" min="0.2" max="1" step="0.05" /></label>
           <div class="slider">Graphics quality<div id="seg-quality" class="seg"></div></div>
+          <div id="set-region" class="slider hidden">Server for new matches<div id="seg-region" class="seg"></div></div>
           <label class="tog"><input id="set-fps" type="checkbox" /><span class="sw"></span>Detailed stats (F3)</label>
           <label class="tog"><input id="set-lefty" type="checkbox" /><span class="sw"></span>Left-handed touch</label>
           <label class="tog"><input id="set-colorblind" type="checkbox" /><span class="sw"></span>Colour-blind palette</label>

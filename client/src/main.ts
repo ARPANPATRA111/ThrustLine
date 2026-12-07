@@ -12,6 +12,7 @@ import { GRENADES, PRIMARIES, WEAPONS, effectiveNade, nadeOptions } from '@share
 import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, TIERS, placed, tierOf } from '@shared/rating';
 import type { Player, Profile, RatingBoard, Room, SeasonBoard, Trophy } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
+import { HOME, REGIONS, measurePing, regionById, regionOfCode, type Region } from './net/regions';
 import { TimeSync } from './net/timesync';
 import { buildAtlas } from './render/atlas';
 import { installFont } from './render/font';
@@ -138,7 +139,11 @@ async function boot(): Promise<void> {
   setProgress(0.3, 'Baking the rig…');
   await nextFrame();
 
-  const net = new Net();
+  /** Home keeps the player's progress; `net` is whichever server hosts their match. */
+  const home = new Net(HOME, true);
+  let net = home;
+  const nets = new Map<string, Net>([[HOME.id, home]]);
+  const pings = new Map<string, number>();
   const time = new TimeSync((clientMs) => void net.conn?.reducers.ping({ clientMs, rttMs: Math.round(time.rtt) }).catch(() => {}));
   const audio = new Audio();
   const input = new Input();
@@ -158,10 +163,12 @@ async function boot(): Promise<void> {
   setupHowTo(atlas);
   const crownURL = atlas.iconURL('crownIcon');
   // Exposed for automated tests and debugging in the console.
-  (window as unknown as { __tl: unknown }).__tl = { game, net, time, app, audio };
+  (window as unknown as { __tl: unknown }).__tl = { game, get net() { return net; }, home, time, app, audio };
+  game.bots.region = () => net.region;
 
   // Connect while the audio is being synthesised.
-  const connected = net.connect();
+  const connected = home.connect();
+  if (REGIONS.length > 1) for (const r of REGIONS) void measurePing(r).then((ms) => { pings.set(r.id, ms); showRegion(); renderRegions(); });
   setProgress(0.45, 'Synthesising audio…');
   await audio.generate((f) => setProgress(0.45 + f * 0.55));
   setProgress(1, 'Ready');
@@ -241,7 +248,9 @@ async function boot(): Promise<void> {
   paintStickerLocks();
 
   const social = new Social({
-    net,
+    net: home,
+    play: () => net,
+    name: () => nameValue(),
     settings,
     toast,
     call,
@@ -256,6 +265,8 @@ async function boot(): Promise<void> {
     watch: (code) => void watch(code),
     rating: () => myRating,
     click: () => audio.play('click'),
+    ping: (id) => (id === net.region.id && time.synced ? time.rtt : pings.get(id)),
+    opened: () => { for (const r of REGIONS) void netFor(r).catch(() => {}); },
   });
   let trophies: Trophy[] = [];
   const locker = new Locker({
@@ -265,7 +276,7 @@ async function boot(): Promise<void> {
     color: () => '#22D3EE',
     wear: (look) => {
       if (!myProfile) { toast('Finish a round first: there is nothing to wear yet'); return; }
-      void call(net.conn?.reducers.setLook({ look }));
+      void call(home.conn?.reducers.setLook({ look })).then((ok) => { if (ok && net !== home) void passTo(net); });
     },
     click: () => audio.play('click'),
   });
@@ -274,7 +285,7 @@ async function boot(): Promise<void> {
   });
   $('train-hint').classList.toggle('hidden', settings.trained);
   // The first unexpected error of each kind reaches the moderators too (see the privacy policy).
-  setErrorSink((place, message) => void net.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
+  setErrorSink((place, message) => void home.conn?.reducers.reportError({ place, message, agent: navigator.userAgent.slice(0, 160) }).catch(() => {}));
 
   // ---------------------------------------------------------------- profile and season
   /** This player's rating as others see it (0 while placing). */
@@ -322,7 +333,7 @@ async function boot(): Promise<void> {
     $('ladder-empty').classList.toggle('hidden', rows.length > 0);
     $('ladder-table').classList.toggle('hidden', rows.length === 0);
     $('ladder-body').innerHTML = rows.map((r, i) => {
-      const me = r.identity.toHexString() === net.ownerKey ? ' class="me"' : '';
+      const me = r.identity.toHexString() === home.ownerKey ? ' class="me"' : '';
       return `<tr${me}><td><span class="rank r${i + 1}">${i + 1}</span></td><td>${escapeHtml(r.name)}</td><td>${tierTag(r.rating)}</td><td class="num">${r.rating}</td></tr>`;
     }).join('');
   }
@@ -334,7 +345,7 @@ async function boot(): Promise<void> {
     $('season-empty').classList.toggle('hidden', rows.length > 0);
     $('season-table').classList.toggle('hidden', rows.length === 0);
     $('season-body').innerHTML = rows.map((r, i) => {
-      const me = r.identity.toHexString() === net.ownerKey ? ' class="me"' : '';
+      const me = r.identity.toHexString() === home.ownerKey ? ' class="me"' : '';
       return `<tr${me}><td><span class="rank r${i + 1}">${i + 1}</span></td><td>${escapeHtml(r.name)}</td><td class="num">${r.level}</td><td class="num">${r.score}</td></tr>`;
     }).join('');
   }
@@ -378,7 +389,7 @@ async function boot(): Promise<void> {
     },
     owner: () => {
       // Linked or unlinked: the level, stickers and trails now follow another profile.
-      const pf = net.owner ? net.conn?.db.profile.identity.find(net.owner) : undefined;
+      const pf = home.owner ? home.conn?.db.profile.identity.find(home.owner) : undefined;
       if (pf) renderProfile(pf);
       else {
         myLevel = 1;
@@ -399,7 +410,7 @@ async function boot(): Promise<void> {
     },
     pong: (e) => time.onPong(e.clientMs, e.serverMicros),
     profile: (p, old) => {
-      if (p.identity.toHexString() !== net.ownerKey) return;
+      if (p.identity.toHexString() !== home.ownerKey) return;
       const was = myLevel;
       renderProfile(p);
       if (old && p.xp > old.xp) toast(`+${p.xp - old.xp} XP`, 'info');
@@ -426,7 +437,8 @@ async function boot(): Promise<void> {
       ladderRows = rows;
       renderRanked();
     },
-    listings: (rows) => rooms.set(rows),
+    listings: (region, rows) => rooms.set(region, rows),
+    pass: (pass) => { const w = passWaiters.shift(); w?.(pass); },
     roomChanged: (r) => {
       if (r && r.id === myRoomId) game.setRoom(r);
       queueRoute();
@@ -511,13 +523,89 @@ async function boot(): Promise<void> {
 
   async function rejoinSaved(): Promise<void> {
     const code = Net.savedRoom;
-    if (!code || !net.conn) return;
+    if (!code || !(await playOn(regionOfCode(code))) || !net.conn) return;
     try {
       await net.conn.reducers.joinRoom({ code, name: nameValue(), bot: false });
     } catch {
       Net.savedRoom = null;
       queueRoute();
     }
+  }
+
+  // ---------------------------------------------------------------- regions
+  /** The server new matches go to: the player's pick, or the one with the lowest ping. */
+  function chosenRegion(): Region {
+    const picked = regionById(settings.region);
+    if (picked) return picked;
+    let best = HOME;
+    for (const r of REGIONS) if ((pings.get(r.id) ?? Infinity) < (pings.get(best.id) ?? Infinity) - 20) best = r;
+    return best;
+  }
+
+  /** The connection to one server, opened the first time it is needed. */
+  async function netFor(r: Region): Promise<Net> {
+    let n = nets.get(r.id);
+    if (!n) {
+      n = new Net(r, false);
+      n.h = home.h;
+      nets.set(r.id, n);
+    }
+    if (!n.conn) {
+      const ready = n.connect();
+      const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 12000));
+      await Promise.race([ready, late]);
+    }
+    return n;
+  }
+
+  /** Passes from home arrive as events, in the order they were asked for. */
+  const passWaiters: ((pass: string) => void)[] = [];
+  /** Show a match server who this player is at home, so its rounds count there. */
+  async function passTo(n: Net): Promise<void> {
+    if (n === home || !home.conn || !n.conn || !n.identity) return;
+    const pass = new Promise<string>((resolve, reject) => {
+      passWaiters.push(resolve);
+      setTimeout(() => reject(new Error('no pass')), 8000);
+    });
+    await home.conn.reducers.requestPass({ remote: n.identity.toHexString() });
+    await n.conn.reducers.usePass({ pass: await pass });
+  }
+
+  /** Play on this server from now on. Leaves a room on another server first. */
+  async function playOn(r: Region): Promise<boolean> {
+    if (net.region.id === r.id) {
+      if (net !== home) await passTo(net).catch(() => {});
+      return true;
+    }
+    let n: Net;
+    try {
+      n = await netFor(r);
+    } catch {
+      toast(`Could not reach the ${r.name} server`);
+      return false;
+    }
+    try {
+      await passTo(n);
+    } catch {
+      toast('Playing as a guest: this match will not count toward your progress');
+    }
+    if (myRoomId !== null) leaveLocal(true);
+    game.bots.cool();
+    net = n;
+    game.net = n;
+    time.start();
+    showRegion();
+    return true;
+  }
+
+  /** The small server label on the home screen. */
+  function showRegion(): void {
+    const el = $('region-chip');
+    if (REGIONS.length < 2) { el.classList.add('hidden'); return; }
+    const r = chosenRegion();
+    const ms = pings.get(r.id);
+    el.textContent = `${r.name}${ms !== undefined && Number.isFinite(ms) ? ` · ${Math.round(ms)} ms` : ''}`;
+    el.classList.remove('hidden');
   }
 
   // ---------------------------------------------------------------- router
@@ -643,6 +731,7 @@ async function boot(): Promise<void> {
   $('btn-spec-next').addEventListener('click', () => cycleSpectate(1));
   $('btn-spec-leave').addEventListener('click', () => leaveLocal(false));
   async function watch(code: string): Promise<void> {
+    if (!(await playOn(regionOfCode(code)))) return;
     const room = await net.findRoom(code);
     if (!room) { toast('Room not found'); return; }
     game.clear();
@@ -766,6 +855,10 @@ async function boot(): Promise<void> {
     const host = isHost();
     if (host) game.bots.warm();
     lobby.render(room, players, net.myKey, host, crownURL, host ? game.bots.joining : 0);
+    // Everyone plays on the room's server, so a far-away player feels every shot late.
+    const far = players.filter((p) => !p.isBot && p.pingMs > 160);
+    $('lobby-lag').classList.toggle('hidden', far.length === 0);
+    $('lobby-lag').textContent = far.length === 0 ? '' : `${far.map((p) => `${p.name} ${p.pingMs} ms`).join(', ')} on this ${REGIONS.length > 1 ? `${net.region.name} ` : ''}server. ${REGIONS.length > 1 ? 'A room on the server nearer to most of you plays better: change it in Settings and make a new room.' : 'Expect them to feel some delay.'}`;
     $('btn-start').classList.toggle('hidden', !host);
     $('bot-row').classList.toggle('hidden', !host);
     $('btn-rmbot').classList.toggle('hidden', game.bots.count === 0);
@@ -1017,6 +1110,24 @@ async function boot(): Promise<void> {
     saveSettings(settings);
     renderQuality();
   });
+  const segR = $('seg-region');
+  function renderRegions(): void {
+    const segR = $('seg-region');
+    $('set-region').classList.toggle('hidden', REGIONS.length < 2);
+    const label = (r: Region) => `${r.name}${pings.has(r.id) && Number.isFinite(pings.get(r.id)!) ? ` ${Math.round(pings.get(r.id)!)} ms` : ''}`;
+    segR.innerHTML = [`<button data-r="auto" class="${settings.region === 'auto' ? 'on' : ''}">auto</button>`, ...REGIONS.map((r) => `<button data-r="${r.id}" class="${settings.region === r.id ? 'on' : ''}">${escapeHtml(label(r))}</button>`)].join('');
+
+  }
+  renderRegions();
+  segR.addEventListener('click', (e) => {
+    const id = (e.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.r;
+    if (!id) return;
+    settings.region = id;
+    saveSettings(settings);
+    renderRegions();
+    showRegion();
+  });
+  $('region-chip').addEventListener('click', () => { audio.play('click'); $('btn-settings').click(); });
   const chkFps = $<HTMLInputElement>('set-fps');
   chkFps.checked = settings.showDebug;
   chkFps.addEventListener('change', () => { settings.showDebug = chkFps.checked; game.debug = chkFps.checked; saveSettings(settings); });
@@ -1095,22 +1206,23 @@ async function boot(): Promise<void> {
   $('btn-quick').addEventListener('click', async () => {
     audio.play('click');
     saveName();
-    await call(net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
+    if (await playOn(chosenRegion())) await call(net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
   });
   $('btn-duel').addEventListener('click', async () => {
     audio.play('click');
     saveName();
-    await call(net.conn?.reducers.duel({ name: nameValue(), dev: DEV }));
+    if (await playOn(chosenRegion())) await call(net.conn?.reducers.duel({ name: nameValue(), dev: DEV }));
   });
   $('btn-create').addEventListener('click', async () => {
     audio.play('click');
     saveName();
-    await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
+    if (await playOn(chosenRegion())) await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
   });
   const join = async (code = inCode.value.trim().toUpperCase()) => {
     audio.play('click');
     if (code.length !== 4) { toast('Enter the 4-letter room code'); return false; }
     saveName();
+    if (!(await playOn(regionOfCode(code)))) return false;
     return call(net.conn?.reducers.joinRoom({ code, name: nameValue(), bot: false }));
   };
   $('btn-join').addEventListener('click', () => void join());
@@ -1184,16 +1296,16 @@ async function boot(): Promise<void> {
    * that window never fired a callback. Read what the client cache already holds.
    */
   function catchUp(): void {
-    const db = net.conn?.db;
-    if (!db || !net.identity) return;
-    const pf = db.profile.identity.find(net.owner ?? net.identity);
+    const db = home.conn?.db;
+    if (!db || !home.identity) return;
+    const pf = db.profile.identity.find(home.owner ?? home.identity);
     if (pf) renderProfile(pf);
     boardRows = [...db.seasonBoard.iter()];
     renderSeason();
     ladderRows = [...db.ratingBoard.iter()];
     renderRanked();
-    rooms.set([...db.roomListing.iter()]);
-    const mine = db.player.identity.find(net.identity);
+    rooms.set(HOME.id, [...db.roomListing.iter()]);
+    const mine = db.player.identity.find(home.identity);
     if (mine && mine.roomId !== myRoomId) enterRoom(mine.roomId);
   }
 

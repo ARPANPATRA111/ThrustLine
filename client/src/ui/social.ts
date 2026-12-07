@@ -11,7 +11,12 @@ import { saveSettings, type Settings } from './settings';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export interface SocialDeps {
+  /** The home server: progress, friends, invites. */
   net: Net;
+  /** The server hosting the current room. */
+  play(): Net;
+  /** This player's callsign, for invites. */
+  name(): string;
   settings: Settings;
   toast(msg: string, kind?: 'error' | 'info', action?: { label: string; run: () => void }): void;
   call(p: Promise<void> | undefined): Promise<boolean>;
@@ -55,7 +60,8 @@ export class Social {
       if (!b || !f) return;
       d.click();
       if (b.dataset.act === 'invite') {
-        void d.call(d.net.conn?.reducers.invitePlayer({ target: f.friend })).then((ok) => { if (ok) d.toast(`Invite sent to ${f.name}`, 'info'); });
+        const code = d.inviteRoom();
+        if (code) void d.call(d.net.conn?.reducers.inviteToRoom({ target: f.friend, code, from: d.name() })).then((ok) => { if (ok) d.toast(`Invite sent to ${f.name}`, 'info'); });
       } else {
         void d.call(d.net.conn?.reducers.removeFriend({ target: f.friend }));
       }
@@ -88,7 +94,7 @@ export class Social {
       const t = this.reportTarget;
       if (!b || !t) return;
       $('scr-report').classList.add('hidden');
-      void d.call(d.net.conn?.reducers.reportPlayer({ target: t.id, reason: Number(b.dataset.reason) })).then((ok) => {
+      void d.call(d.play().conn?.reducers.reportPlayer({ target: t.id, reason: Number(b.dataset.reason) })).then((ok) => {
         if (ok) d.toast(`Thanks. ${t.name} has been reported.`, 'info');
       });
     });
@@ -112,7 +118,7 @@ export class Social {
   /** Tell the room which trail this player flies with (after joining, or after picking one). */
   sendTrail(): void {
     const t = this.d.settings.trail;
-    if (t > 0 && this.d.level() >= (C.TRAILS[t]?.level ?? 99)) void this.d.net.conn?.reducers.setTrail({ trail: t }).catch(() => {});
+    if (t > 0 && this.d.level() >= (C.TRAILS[t]?.level ?? 99)) void this.d.play().conn?.reducers.setTrail({ trail: t }).catch(() => {});
   }
 
   renderDaily(): void {
@@ -177,7 +183,12 @@ export class Social {
   }
 
   addFriend(id: Identity, name: string): void {
-    void this.d.call(this.d.net.conn?.reducers.addFriend({ target: id })).then((ok) => { if (ok) this.d.toast(`${name} added to friends`, 'info'); });
+    const play = this.d.play();
+    // On a match server the room knows each player's home identity, which is what friends keep.
+    const homeId = play === this.d.net ? '' : play.conn?.db.player.identity.find(id)?.homeId ?? '';
+    if (play !== this.d.net && !homeId) { this.d.toast('That player is not signed in to a home profile'); return; }
+    const done = homeId ? this.d.net.conn?.reducers.addFriendById({ target: homeId, name }) : this.d.net.conn?.reducers.addFriend({ target: id });
+    void this.d.call(done).then((ok) => { if (ok) this.d.toast(`${name} added to friends`, 'info'); });
   }
 
   onInvite(e: InviteEv): void {

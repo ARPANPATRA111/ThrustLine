@@ -266,7 +266,7 @@ export class Game implements WorldView {
     private app: Application,
     atlas: Atlas,
     private audio: Audio,
-    private net: Net,
+    public net: Net,
     private time: TimeSync,
     private controls: Input,
     private hud: Hud,

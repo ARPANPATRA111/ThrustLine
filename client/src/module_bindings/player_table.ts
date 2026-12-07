@@ -47,4 +47,5 @@ export default __t.row({
   rating: __t.u16(),
   powerWeapon: __t.u8().name("power_weapon"),
   look: __t.u32(),
+  homeId: __t.string().name("home_id"),
 });

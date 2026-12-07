@@ -16,6 +16,7 @@ import { NADE_EMP, PRIMARIES, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, W_ROCK
 import { tables, type DbConnection } from '../module_bindings';
 import type { Player, Pstate } from '../module_bindings/types';
 import { openBotConnection } from '../net/connection';
+import { HOME, type Region } from '../net/regions';
 import { Actor, type ActorInput, type Target, type WorldView, emptyInput } from './actor';
 
 const BOT_NAMES = ['CPU Vex', 'CPU Kestrel', 'CPU Rivet', 'CPU Nova', 'CPU Brick', 'CPU Echo', 'CPU Flux', 'CPU Onyx', 'CPU Talon', 'CPU Jolt', 'CPU Moss', 'CPU Quill'];
@@ -323,6 +324,8 @@ export class BotManager {
   /** A connection opened ahead of time, so "Add CPU" only has to join the room. */
   private spare: Promise<{ conn: DbConnection; identity: Identity }> | null = null;
   private naming = new Set<string>();
+  /** The server CPU players join: the one hosting this tab's match. */
+  region: () => Region = () => HOME;
 
   get count(): number {
     return this.bots.length + this.adding;
@@ -336,7 +339,7 @@ export class BotManager {
   /** Open the next CPU player's connection now, while nobody is waiting for it. */
   warm(): void {
     if (this.spare) return;
-    const spare = openBotConnection();
+    const spare = openBotConnection(this.region());
     spare.catch(() => { if (this.spare === spare) this.spare = null; });
     this.spare = spare;
   }
@@ -362,7 +365,7 @@ export class BotManager {
     try {
       const spare = this.spare;
       this.spare = null;
-      const { conn, identity } = await (spare ?? openBotConnection()).catch(() => openBotConnection());
+      const { conn, identity } = await (spare ?? openBotConnection(this.region())).catch(() => openBotConnection(this.region()));
       this.warm();
       // A bot only needs its own rows: everything else comes from the host's view of the room.
       conn.subscriptionBuilder().subscribe([
