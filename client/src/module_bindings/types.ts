@@ -486,6 +486,7 @@ export const Region = __t.object("Region", {
   peerDb: __t.string(),
   peerToken: __t.string(),
   lastPulled: __t.u64(),
+  lastHitMicros: __t.i64(),
   trusted: __t.string(),
 });
 export type Region = __Infer<typeof Region>;
