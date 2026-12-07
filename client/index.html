@@ -60,6 +60,7 @@
       <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></symbol>
       <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21a8 8 0 0 1 16 0z" fill="currentColor"/></symbol>
       <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M3 12h18M12 3c2.6 2.8 3.8 5.8 3.8 9s-1.2 6.2-3.8 9c-2.6-2.8-3.8-5.8-3.8-9S9.4 5.8 12 3z" stroke="currentColor" stroke-width="1.8" fill="none"/></symbol>
       <symbol id="i-rotate" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8 3.5a9 9 0 0 1 9 1.5l-1.5.5M16 20.5a9 9 0 0 1-9-1.5l1.5-.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></symbol>
     </svg>
 
@@ -91,7 +92,7 @@
         <div class="card home-card">
           <div class="name-head">
             <label class="lbl" for="in-name">Your callsign</label>
-            <div id="profile-chip" class="profile-chip hidden"><b id="pf-level">LV 1</b><span class="pf-bar"><i id="pf-fill"></i></span></div>
+            <div id="profile-chip" class="profile-chip hidden"><b id="pf-rank" class="pf-rank hidden"></b><b id="pf-level">LV 1</b><span class="pf-bar"><i id="pf-fill"></i></span></div>
           </div>
           <div class="field-row">
             <input id="in-name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Callsign" />
@@ -99,6 +100,7 @@
           </div>
           <div id="train-hint" class="train-hint hidden"><span>New here? Learn the controls in a two-minute round against easy CPUs.</span><button id="btn-train-hint" class="btn secondary sm">Try it</button></div>
           <button id="btn-quick" class="btn primary xl"><svg class="ic"><use href="#i-bolt" /></svg>Quick Play</button>
+          <button id="btn-browse" class="btn secondary lg"><svg class="ic"><use href="#i-globe" /></svg>Browse rooms<span id="browse-live" class="live-pill hidden"></span></button>
           <div class="divider"><span>or play with friends</span></div>
           <button id="btn-create" class="btn secondary lg"><svg class="ic"><use href="#i-plus" /></svg>Create room</button>
           <div class="field-row">
@@ -134,6 +136,7 @@
         <div class="card players-card">
           <div class="card-title"><svg class="ic"><use href="#i-users" /></svg>Players<span id="lobby-count" class="count">1/12</span></div>
           <ul id="lobby-players" class="plist"></ul>
+          <label id="tog-listed" class="tog listed-tog hidden" title="Anyone can find and join a public room from Browse rooms"><input id="chk-listed" type="checkbox" /><span class="sw"></span><svg class="ic"><use href="#i-globe" /></svg><span id="listed-label">Public room</span></label>
           <button id="btn-invite-friends" class="btn ghost sm hidden"><svg class="ic"><use href="#i-friend" /></svg>Invite friends</button>
           <button id="btn-switch-team" class="btn secondary sm hidden"><svg class="ic"><use href="#i-swap" /></svg>Switch team</button>
           <div id="bot-row" class="bot-row">
@@ -425,6 +428,7 @@
             <button data-tab="daily" class="tab on">Daily</button>
             <button data-tab="trails" class="tab">Trails</button>
             <button data-tab="friends" class="tab">Friends</button>
+            <button data-tab="ranked" class="tab">Ranked</button>
             <button data-tab="season" class="tab">Season</button>
             <button data-tab="devices" class="tab">Devices</button>
           </div>
@@ -441,6 +445,15 @@
         <div class="tab-body hidden" data-pbody="friends">
           <p id="friends-note" class="muted small">Add people from the lobby or the scoreboard. Invite them to your room from here.</p>
           <ul id="friend-list" class="friend-list"></ul>
+        </div>
+        <div class="tab-body hidden" data-pbody="ranked">
+          <div id="rank-card" class="rank-card"></div>
+          <p class="muted small">Your rating moves after rounds against other people, by where you finish against them. Beating stronger players is worth more. CPU players never count, and you need to play at least half the round.</p>
+          <p id="ladder-empty" class="muted">Nobody has finished their placement rounds yet.</p>
+          <table id="ladder-table" class="board hidden">
+            <thead><tr><th>#</th><th>Pilot</th><th>Rank</th><th class="num">Rating</th></tr></thead>
+            <tbody id="ladder-body"></tbody>
+          </table>
         </div>
         <div class="tab-body hidden" data-pbody="season">
           <h3 id="season-title">Season</h3>
@@ -463,6 +476,22 @@
           </div>
           <p id="link-state" class="muted small"></p>
           <button id="btn-unlink" class="btn ghost sm hidden">Stop using that progress on this device</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Public rooms -->
+    <section id="scr-rooms" class="overlay center hidden">
+      <div class="card rooms-card">
+        <div class="panel-head"><h2>PUBLIC ROOMS</h2><button id="btn-rooms-close" class="btn ghost icon" aria-label="Close"><svg class="ic"><use href="#i-close" /></svg></button></div>
+        <ul id="room-list" class="room-list"></ul>
+        <div id="rooms-empty" class="rooms-empty hidden">
+          <p>No public rooms right now.</p>
+          <p class="muted small">Quick Play opens one in a few seconds, or create a room and switch on Public room in the lobby.</p>
+          <div class="row">
+            <button id="btn-rooms-quick" class="btn primary"><svg class="ic"><use href="#i-bolt" /></svg>Quick Play</button>
+            <button id="btn-rooms-create" class="btn secondary"><svg class="ic"><use href="#i-plus" /></svg>Create room</button>
+          </div>
         </div>
       </div>
     </section>

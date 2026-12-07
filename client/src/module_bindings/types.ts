@@ -347,6 +347,7 @@ export const Player = __t.object("Player", {
   nade: __t.u8(),
   empUntilMicros: __t.i64(),
   trail: __t.u8(),
+  rating: __t.u16(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -395,6 +396,9 @@ export const Profile = __t.object("Profile", {
   season: __t.u32(),
   seasonScore: __t.u32(),
   lastPlayed: __t.timestamp(),
+  rating: __t.f32(),
+  ratedRounds: __t.u32(),
+  peakRating: __t.f32(),
 });
 export type Profile = __Infer<typeof Profile>;
 
@@ -413,6 +417,14 @@ export const Pstate = __t.object("Pstate", {
   sentMs: __t.f64(),
 });
 export type Pstate = __Infer<typeof Pstate>;
+
+export const RatingBoard = __t.object("RatingBoard", {
+  identity: __t.identity(),
+  name: __t.string(),
+  rating: __t.u16(),
+  ratedRounds: __t.u32(),
+});
+export type RatingBoard = __Infer<typeof RatingBoard>;
 
 export const Report = __t.object("Report", {
   id: __t.u64(),
@@ -457,8 +469,26 @@ export const Room = __t.object("Room", {
     return MatchRules;
   },
   mapId: __t.u8(),
+  listed: __t.bool(),
 });
 export type Room = __Infer<typeof Room>;
+
+export const RoomListing = __t.object("RoomListing", {
+  roomId: __t.u64(),
+  code: __t.string(),
+  quick: __t.bool(),
+  dev: __t.bool(),
+  hostName: __t.string(),
+  state: __t.u8(),
+  humans: __t.u8(),
+  bots: __t.u8(),
+  mapId: __t.u8(),
+  objective: __t.u8(),
+  mode: __t.u8(),
+  teams: __t.bool(),
+  rating: __t.u16(),
+});
+export type RoomListing = __Infer<typeof RoomListing>;
 
 export const RoundEndJob = __t.object("RoundEndJob", {
   scheduledId: __t.u64(),

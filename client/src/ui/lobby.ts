@@ -7,6 +7,7 @@ import type { Identity } from 'spacetimedb';
 import type { Player, Room } from '../module_bindings/types';
 import { TEAM_CSS, TEAM_NAMES, playerCss } from '../render/soldier';
 import { escapeHtml } from './hud';
+import { tierTag } from './rank';
 
 export type Rules = Room['rules'];
 export type Match = Room['match'];
@@ -145,7 +146,7 @@ export class LobbyView {
       if (key !== myKey) tools += `<button class="row-btn danger" data-act="kick" data-id="${key}" title="Remove from room" aria-label="Remove ${escapeHtml(p.name)}"><svg class="ic"><use href="#i-close" /></svg></button>`;
     }
     const team = room.teams ? ` team-${p.team}` : '';
-    return `<li class="pl${team}"><span class="avatar" style="background:${color};color:${color}"><span style="color:#071022">${initial}</span></span><span class="pname">${escapeHtml(p.name)}</span><span class="tag">${cpu}${you}${ping}${host}${tools}</span></li>`;
+    return `<li class="pl${team}"><span class="avatar" style="background:${color};color:${color}"><span style="color:#071022">${initial}</span></span><span class="pname">${escapeHtml(p.name)}</span><span class="tag">${tierTag(p.rating)}${cpu}${you}${ping}${host}${tools}</span></li>`;
   }
 
   /** Update just the ping text; the row markup (and its entry animation) stays untouched. */

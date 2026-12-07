@@ -44,4 +44,5 @@ export default __t.row({
   nade: __t.u8(),
   empUntilMicros: __t.i64().name("emp_until_micros"),
   trail: __t.u8(),
+  rating: __t.u16(),
 });

@@ -37,4 +37,5 @@ export default __t.row({
     return MatchRules;
   },
   mapId: __t.u8().name("map_id"),
+  listed: __t.bool(),
 });

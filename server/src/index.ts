@@ -8,6 +8,7 @@ import { ScheduleAt, type Identity } from 'spacetimedb';
 import { SUSPECT_LIMIT, banMinutes, banText, decayScore, strikeWeight } from './shared/anticheat';
 import { CHALLENGES, type RoundStats, advance, dailyChallenges, dayOf } from './shared/challenges';
 import * as C from './shared/config';
+import * as R from './shared/rating';
 import { MAPS, MAP_H, MAP_W, inZone, PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_HEALTH, PICKUP_SHIELD, T_ACID, T_SOLID, boxTouchesTile, movesAround, restingY, spawnWorldPos, type TilePos } from './shared/map';
 import { GRENADES, NADE_EMP, NADE_IMPACT, WEAPONS, W_FRAG, W_KNIFE, W_PISTOL, W_RAIL, PRIMARIES, allowedWeapons, canThrow, damageAtDistance, defaultWeapon, effectiveNade, effectivePrimary, grenadeDamage, isGun, isPrimary, nadeCooldownSec, nadeOptions, pickupActive } from './shared/weapons';
 import { bodyContact, firstTouchTick, fuseTicks, simulateGrenade, ticksToFuseMs } from './shared/grenade';
@@ -84,6 +85,8 @@ const room = table(
     match: MatchRules.default({ ...C.DEFAULT_MATCH }),
     /** The map being played (index into MAPS). */
     mapId: t.u8().default(0),
+    /** Shown in the public room list (Quick Play rooms always are). */
+    listed: t.bool().default(false),
   },
 );
 
@@ -132,6 +135,8 @@ const player = table(
     empUntilMicros: t.i64().default(0n),
     /** Jetpack trail (see C.TRAILS), unlocked by level. */
     trail: t.u8().default(0),
+    /** Skill rating shown to the room; 0 while the player is still placing. */
+    rating: t.u16().default(0),
   },
 );
 
@@ -410,6 +415,45 @@ const profile = table(
     season: t.u32(),
     seasonScore: t.u32(),
     lastPlayed: t.timestamp(),
+    /** Skill rating (see shared/rating.ts). */
+    rating: t.f32().default(R.RATING_START),
+    ratedRounds: t.u32().default(0),
+    peakRating: t.f32().default(R.RATING_START),
+  },
+);
+
+/** The highest ratings among players who have finished their placement rounds. */
+const ratingBoard = table(
+  { name: 'rating_board', public: true },
+  {
+    identity: t.identity().primaryKey(),
+    name: t.string(),
+    rating: t.u16(),
+    ratedRounds: t.u32(),
+  },
+);
+
+/**
+ * Rooms anyone may join: every Quick Play room and the custom rooms their host listed. Kept apart
+ * from `room` so the home screen can show them without learning private room codes.
+ */
+const roomListing = table(
+  { name: 'room_listing', public: true },
+  {
+    roomId: t.u64().primaryKey(),
+    code: t.string(),
+    quick: t.bool(),
+    dev: t.bool(),
+    hostName: t.string(),
+    state: t.u8(),
+    humans: t.u8(),
+    bots: t.u8(),
+    mapId: t.u8(),
+    objective: t.u8(),
+    mode: t.u8(),
+    teams: t.bool(),
+    /** Average rating of the placed players in the room, 0 if none. */
+    rating: t.u16(),
   },
 );
 
@@ -640,6 +684,8 @@ const spacetimedb = schema({
   kicked,
   profile,
   seasonBoard,
+  ratingBoard,
+  roomListing,
   transferKey,
   legacyProfile,
   emoteLog,
@@ -1123,6 +1169,7 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     nade: 0,
     empUntilMicros: 0n,
     trail: 0,
+    rating: isBot ? 0 : shownRating(ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender))),
   });
   ctx.db.pstate.insert({ identity: ctx.sender, roomId: r.id, x: start.x, y: start.y, vx: 0, vy: 0, aim: 0, flags: 0, weapon: 0, seq: 0, serverMicros: now, sentMs: nowMs(ctx) });
   ctx.db.pmeta.insert({
@@ -1149,6 +1196,7 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     boost: 0,
     empRise: 0,
   });
+  refreshListing(ctx, r.id);
 }
 
 /** Remove a player and everything they own; hand over host or close an empty room. */
@@ -1177,6 +1225,7 @@ function removePlayer(ctx: Ctx, identity: Identity): void {
   } else if (r.hostIdentity.isEqual(identity)) {
     passHost(ctx, r, rest);
   }
+  refreshListing(ctx, r.id);
 }
 
 /** Hand host to the earliest-joined human who is still connected (or any human if none is). */
@@ -1184,6 +1233,7 @@ function passHost(ctx: Ctx, r: RoomRow, players: PlayerRow[]): void {
   const humans = players.filter((q) => !q.isBot).sort((a, b) => (a.joinedAt.microsSinceUnixEpoch < b.joinedAt.microsSinceUnixEpoch ? -1 : 1));
   const next = humans.find((q) => q.connected) ?? humans[0];
   if (next) ctx.db.room.id.update({ ...r, hostIdentity: next.identity });
+  refreshListing(ctx, r.id);
 }
 
 /**
@@ -1217,7 +1267,58 @@ function clearRoomJobs(ctx: Ctx, roomId: bigint, includePickups: boolean): void 
   }
 }
 
+/** Keep a room's entry in the public list in step with the room, or take it off. */
+function refreshListing(ctx: Ctx, roomId: bigint): void {
+  const r = ctx.db.room.id.find(roomId);
+  const old = ctx.db.roomListing.roomId.find(roomId);
+  if (!r || !(r.quick || r.listed)) {
+    if (old) ctx.db.roomListing.roomId.delete(roomId);
+    return;
+  }
+  const players = roomPlayers(ctx, roomId);
+  const humans = players.filter((p) => !p.isBot);
+  const ranked = humans.filter((p) => p.rating > 0);
+  const row = {
+    roomId,
+    code: r.code,
+    quick: r.quick,
+    dev: r.dev,
+    hostName: players.find((p) => p.identity.isEqual(r.hostIdentity))?.name ?? '',
+    state: r.state,
+    humans: humans.length,
+    bots: players.length - humans.length,
+    mapId: r.mapId,
+    objective: r.match.objective,
+    mode: r.mode,
+    teams: r.teams,
+    rating: ranked.length ? Math.round(ranked.reduce((s, p) => s + p.rating, 0) / ranked.length) : 0,
+  };
+  if (!old) ctx.db.roomListing.insert(row);
+  else if ((Object.keys(row) as (keyof typeof row)[]).some((k) => row[k] !== old[k])) ctx.db.roomListing.roomId.update(row);
+}
+
+/** The rating a player shows others: 0 until their placement rounds are done. */
+function shownRating(pf: ProfileRow | null | undefined): number {
+  return pf && R.placed(pf.ratedRounds) ? Math.round(pf.rating) : 0;
+}
+
+/** Compare two sort keys element by element: is `a` strictly ahead of `b`? */
+function outranks(a: number[], b: number[]): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+/** Humans outrank CPU players in Quick Play: a full room gives up a bot (its host's client closes it). */
+function makeRoomForHuman(ctx: Ctx, r: RoomRow): boolean {
+  const players = roomPlayers(ctx, r.id);
+  if (players.length < C.MAX_PLAYERS) return true;
+  const bot = r.quick ? players.find((p) => p.isBot) : undefined;
+  if (bot) removePlayer(ctx, bot.identity);
+  return !!bot;
+}
+
 function deleteRoom(ctx: Ctx, roomId: bigint): void {
+  ctx.db.roomListing.roomId.delete(roomId);
   clearRoomJobs(ctx, roomId, true);
   for (const pk of [...ctx.db.pickup.roomId.filter(roomId)]) ctx.db.pickup.id.delete(pk.id);
   for (const k of [...ctx.db.kicked.roomId.filter(roomId)]) ctx.db.kicked.id.delete(k.id);
@@ -1252,6 +1353,7 @@ function validRules(rules: RulesRow): boolean {
 function toLobby(ctx: Ctx, r: RoomRow): void {
   for (const j of [...ctx.db.lobbyJob.roomId.filter(r.id)]) ctx.db.lobbyJob.scheduledId.delete(j.scheduledId);
   ctx.db.room.id.update({ ...r, state: ROOM_LOBBY, lobbyAtMicros: 0n });
+  refreshListing(ctx, r.id);
 }
 
 // ============================================================================
@@ -1290,6 +1392,7 @@ function openRoom(ctx: Ctx, name: string, mode: number, roundSec: number, dev: b
     // Short test rounds would otherwise spend all their time under the acid.
     match: { ...C.DEFAULT_MATCH, suddenDeath: !dev, map: quick ? C.MAP_ROTATE : C.DEFAULT_MATCH.map },
     mapId: 0,
+    listed: false,
   });
   addPlayerToRoom(ctx, r, name, false);
   console.info(`room ${code} created`);
@@ -1334,32 +1437,36 @@ export const createRoom = spacetimedb.reducer(
 );
 
 /**
- * Quick Play: join the busiest public room with space, or open one. Public rooms skip the lobby,
- * so a player who arrives alone is in a match seconds later (their client adds CPU players).
+ * Quick Play: join a public room with space, or open one. Rooms of players near your rating come
+ * first, then the busiest, but an existing room always beats opening an empty one. Public rooms
+ * skip the lobby, so a player who arrives alone is in a match seconds later (their client adds
+ * CPU players).
  */
 export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ctx, { name, dev }) => {
   requireNotBanned(ctx);
   if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
+  const mine = ctx.db.profile.identity.find(ownerOf(ctx, ctx.sender));
+  const myRating = shownRating(mine) || R.RATING_START;
   let best: RoomRow | undefined;
-  let most = -1;
+  let bestKey: number[] = [];
   for (const r of ctx.db.room.iter()) {
     if (!r.quick || r.dev !== dev) continue;
-    const humans = roomPlayers(ctx, r.id).filter((p) => !p.isBot).length;
-    if (humans < C.QUICK_MAX_HUMANS && humans > most) {
+    const humans = roomPlayers(ctx, r.id).filter((p) => !p.isBot);
+    if (humans.length >= C.QUICK_MAX_HUMANS) continue;
+    const ranked = humans.filter((p) => p.rating > 0);
+    const avg = ranked.length ? ranked.reduce((s, p) => s + p.rating, 0) / ranked.length : myRating;
+    const gap = Math.abs(avg - myRating);
+    const key = [gap <= R.MATCH_RANGE ? 1 : 0, humans.length, -gap];
+    if (!best || outranks(key, bestKey)) {
       best = r;
-      most = humans;
+      bestKey = key;
     }
   }
   const current = ctx.db.player.identity.find(ctx.sender);
   if (current && best && current.roomId === best.id) return;
   removePlayer(ctx, ctx.sender);
   if (best) {
-    // Humans outrank CPU players: a full room gives up a bot (its host's client closes it).
-    const players = roomPlayers(ctx, best.id);
-    if (players.length >= C.MAX_PLAYERS) {
-      const bot = players.find((p) => p.isBot);
-      if (bot) removePlayer(ctx, bot.identity);
-    }
+    makeRoomForHuman(ctx, best);
     joinInProgress(ctx, best, name, false);
     return;
   }
@@ -1383,11 +1490,19 @@ export const joinRoom = spacetimedb.reducer(
       return;
     }
     if (!throttleOk(ctx, 'join', secToMicros(C.ROOM_JOIN_COOLDOWN_SEC))) throw new SenderError('Slow down: try again in a moment');
-    if (roomPlayers(ctx, r.id).length >= C.MAX_PLAYERS) throw new SenderError('Room is full');
+    if (bot ? roomPlayers(ctx, r.id).length >= C.MAX_PLAYERS : !makeRoomForHuman(ctx, r)) throw new SenderError('Room is full');
     removePlayer(ctx, ctx.sender);
     joinInProgress(ctx, r, name, bot);
   },
 );
+
+/** Host only: show this room in the public room list, or take it off. */
+export const setRoomListed = spacetimedb.reducer({ listed: t.bool() }, (ctx, { listed }) => {
+  const { r } = requireHost(ctx);
+  if (r.quick) throw new SenderError('Quick Play rooms are always public');
+  ctx.db.room.id.update({ ...r, listed });
+  refreshListing(ctx, r.id);
+});
 
 export const leaveRoom = spacetimedb.reducer((ctx) => {
   removePlayer(ctx, ctx.sender);
@@ -1425,6 +1540,7 @@ export const updateRoomSettings = spacetimedb.reducer(
     const updated = { ...r, mode, roundSec, teams: onTeams, match, mapId, rules: { ...rules, respawnSec: C.RESPAWN_SEC } };
     ctx.db.room.id.update(updated);
     if (onTeams !== r.teams) assignTeams(ctx, updated, onTeams);
+    refreshListing(ctx, r.id);
   },
 );
 
@@ -1483,6 +1599,7 @@ function prepareRound(ctx: Ctx, r: RoomRow): void {
   const startAt = nowMicros(ctx) + secToMicros(wait);
   ctx.db.room.id.update({ ...next, state: ROOM_LOADOUT, startedAtMicros: startAt, endsAtMicros: startAt });
   ctx.db.loadoutJob.insert({ scheduledId: 0n, scheduledAt: atMicros(startAt), roomId: r.id, roundNo });
+  refreshListing(ctx, r.id);
 }
 
 export const openRound = spacetimedb.reducer({ onSchedule: loadoutJob }, { job: loadoutJob.rowType }, (ctx, { job }) => {
@@ -1496,6 +1613,7 @@ function beginRound(ctx: Ctx, r: RoomRow): void {
   const now = nowMicros(ctx);
   const started: RoomRow = { ...r, state: ROOM_PLAYING, startedAtMicros: now, endsAtMicros: now + BigInt(r.roundSec) * SEC };
   ctx.db.room.id.update(started);
+  refreshListing(ctx, r.id);
 
   // The map's markers say what is on it; health and shields then pick their own spot.
   for (const pk of [...ctx.db.pickup.roomId.filter(r.id)]) ctx.db.pickup.id.delete(pk.id);
@@ -2140,7 +2258,7 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
   if (humans.length === 0) return;
   const contested = humans.length >= 2;
   const season = C.seasonOf(nowMs(ctx));
-  const top = [...everyone].sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths)[0];
+  const top = [...everyone].sort(byStanding)[0];
   const teamScore = (team: number) => everyone.filter((p) => p.team === team).reduce((n, p) => n + p.score, 0);
   const flags = [...ctx.db.flag.roomId.filter(r.id)];
   const capsOf = (team: number) => flags.find((f) => f.team === team)?.caps ?? 0;
@@ -2148,13 +2266,17 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
   const red = teamScore(C.TEAM_RED) + capsOf(C.TEAM_RED) * 1_000_000;
   const blue = teamScore(C.TEAM_BLUE) + capsOf(C.TEAM_BLUE) * 1_000_000;
   const winningTeam = red === blue ? C.TEAM_NONE : red > blue ? C.TEAM_RED : C.TEAM_BLUE;
+  const ratingChanges = roundRatings(ctx, r, humans, winningTeam);
 
   for (const p of humans) {
     const won = r.teams ? p.team === winningTeam : p.identity.isEqual(top.identity);
     const owner = ownerOf(ctx, p.identity);
     const gain = C.roundXp(p.kills, won) + advanceChallenges(ctx, owner, { kills: p.kills, deaths: p.deaths, score: p.score, won });
     const old = ctx.db.profile.identity.find(owner);
-    const base: ProfileRow = old ?? { identity: owner, name: p.name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season, seasonScore: 0, lastPlayed: ctx.timestamp };
+    const base: ProfileRow = old ?? { identity: owner, name: p.name, xp: 0, kills: 0, deaths: 0, wins: 0, rounds: 0, bestKills: 0, season, seasonScore: 0, lastPlayed: ctx.timestamp, rating: R.RATING_START, ratedRounds: 0, peakRating: R.RATING_START };
+    const change = ratingChanges.get(owner.toHexString());
+    ratingChanges.delete(owner.toHexString());
+    const rating = change === undefined ? base.rating : R.applyChange(base.rating, change);
     const next: ProfileRow = {
       ...base,
       name: p.name,
@@ -2167,11 +2289,67 @@ function awardRound(ctx: Ctx, r: RoomRow): void {
       season,
       seasonScore: (base.season === season ? base.seasonScore : 0) + (contested ? gain : 0),
       lastPlayed: ctx.timestamp,
+      rating,
+      ratedRounds: base.ratedRounds + (change === undefined ? 0 : 1),
+      peakRating: Math.max(base.peakRating, rating),
     };
     if (old) ctx.db.profile.identity.update(next);
     else ctx.db.profile.insert(next);
     if (contested) postToBoard(ctx, next);
+    if (change !== undefined) {
+      postRating(ctx, next);
+      const row = ctx.db.player.identity.find(p.identity);
+      if (row) ctx.db.player.identity.update({ ...row, rating: shownRating(next) });
+    }
   }
+}
+
+/** Higher score first, then more kills, then fewer deaths. */
+const byStanding = (a: PlayerRow, b: PlayerRow) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths;
+
+/**
+ * Rating changes for a finished round, by owner. It counts only between people who each played
+ * at least half of it, and a team round needs people on both sides.
+ */
+function roundRatings(ctx: Ctx, r: RoomRow, humans: PlayerRow[], winningTeam: number): Map<string, number> {
+  const out = new Map<string, number>();
+  const now = nowMicros(ctx);
+  const length = Number(now - r.startedAtMicros);
+  if (length <= 0) return out;
+  const owners = new Set<string>();
+  const rated = humans.filter((p) => {
+    const joined = p.joinedAt.microsSinceUnixEpoch;
+    const from = joined > r.startedAtMicros ? joined : r.startedAtMicros;
+    const owner = ownerOf(ctx, p.identity).toHexString();
+    if (Number(now - from) < length * R.RATED_MIN_SHARE || owners.has(owner)) return false;
+    owners.add(owner);
+    return true;
+  });
+  if (rated.length < 2) return out;
+  if (r.teams && new Set(rated.map((p) => p.team)).size !== 2) return out;
+  const current = rated.map((p) => {
+    const pf = ctx.db.profile.identity.find(ownerOf(ctx, p.identity));
+    return { rating: pf?.rating ?? R.RATING_START, ratedRounds: pf?.ratedRounds ?? 0 };
+  });
+  let changes: number[];
+  if (r.teams) {
+    changes = R.teamChanges(rated.map((p, i) => ({ ...current[i], team: p.team })), winningTeam);
+  } else {
+    const order = [...rated].sort(byStanding);
+    changes = R.ffaChanges(rated.map((p, i) => ({ ...current[i], place: order.findIndex((q) => byStanding(q, p) === 0) })));
+  }
+  rated.forEach((p, i) => out.set(ownerOf(ctx, p.identity).toHexString(), changes[i]));
+  return out;
+}
+
+/** Keep the rating board to the highest ratings among placed players. */
+function postRating(ctx: Ctx, pr: ProfileRow): void {
+  if (!R.placed(pr.ratedRounds)) return;
+  const entry = { identity: pr.identity, name: pr.name, rating: Math.round(pr.rating), ratedRounds: pr.ratedRounds };
+  if (ctx.db.ratingBoard.identity.find(pr.identity)) ctx.db.ratingBoard.identity.update(entry);
+  else ctx.db.ratingBoard.insert(entry);
+  const rows = [...ctx.db.ratingBoard.iter()].sort((a, b) => b.rating - a.rating);
+  for (const row of rows.slice(R.RATING_BOARD_SIZE)) ctx.db.ratingBoard.identity.delete(row.identity);
 }
 
 /** Move today's challenges on by one finished round; returns the XP for any just completed. */
@@ -2221,6 +2399,9 @@ export const registerTransfer = spacetimedb.reducer({ key: t.string() }, (ctx, {
       season,
       seasonScore: (mine?.season === season ? mine.seasonScore : 0) + (old.season === season ? old.seasonScore : 0),
       lastPlayed: ctx.timestamp,
+      rating: mine?.rating ?? R.RATING_START,
+      ratedRounds: mine?.ratedRounds ?? 0,
+      peakRating: mine?.peakRating ?? R.RATING_START,
     };
     if (mine) ctx.db.profile.identity.update(merged);
     else ctx.db.profile.insert(merged);
@@ -2259,6 +2440,7 @@ function finishRound(ctx: Ctx, r: RoomRow): void {
   for (const p of roomPlayers(ctx, r.id)) {
     ctx.db.player.identity.update({ ...p, alive: false, respawnAtMicros: 0n, reloadUntilMicros: 0n });
   }
+  refreshListing(ctx, r.id);
 }
 
 export const enforceBan = spacetimedb.reducer({ onSchedule: banJob }, { job: banJob.rowType }, (ctx, { job }) => {
@@ -2539,8 +2721,13 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
   const theirs = ctx.db.profile.identity.find(owner);
   if (mine && theirs) {
     const season = C.seasonOf(nowMs(ctx));
+    // Two ratings cannot be added up: keep the one with more rounds behind it.
+    const rated = mine.ratedRounds > theirs.ratedRounds ? mine : theirs;
     const merged: ProfileRow = {
       ...theirs,
+      rating: rated.rating,
+      ratedRounds: rated.ratedRounds,
+      peakRating: Math.max(theirs.peakRating, mine.peakRating),
       xp: theirs.xp + mine.xp,
       kills: theirs.kills + mine.kills,
       deaths: theirs.deaths + mine.deaths,
@@ -2553,7 +2740,9 @@ export const useLinkCode = spacetimedb.reducer({ code: t.string() }, (ctx, { cod
     ctx.db.profile.identity.update(merged);
     ctx.db.profile.identity.delete(ctx.sender);
     ctx.db.seasonBoard.identity.delete(ctx.sender);
+    ctx.db.ratingBoard.identity.delete(ctx.sender);
     if (merged.seasonScore > 0) postToBoard(ctx, merged);
+    postRating(ctx, merged);
   }
   for (const f of [...ctx.db.friend.owner.filter(ctx.sender)]) ctx.db.friend.id.update({ ...f, owner });
   ctx.db.challenge.owner.delete(ctx.sender);
