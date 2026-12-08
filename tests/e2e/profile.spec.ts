@@ -111,7 +111,10 @@ test('a finished round pays XP and season points, and locked stickers are refuse
 
   // XP landed: both are human, so the round also counts for the season.
   await expect(a.locator('#profile-chip')).toBeVisible();
-  await expect(a.locator('#pf-level')).toHaveText('LV 1');
+  // Today's daily challenges may add their own XP, so check against what the profile holds.
+  const earned = await a.evaluate(() => { const tl = (window as any).__tl; return tl.net.conn.db.profile.identity.find(tl.net.owner ?? tl.net.identity).xp as number; });
+  expect(earned).toBeGreaterThan(0);
+  await expect(a.locator('#pf-level')).toHaveText(`LV ${Math.floor(Math.sqrt(earned / 100)) + 1}`);
   await a.click('#btn-season');
   // The round counted toward today's challenges.
   await expect(a.locator('#daily-list li')).toHaveCount(3);

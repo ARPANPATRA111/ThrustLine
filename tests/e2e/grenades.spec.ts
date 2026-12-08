@@ -163,5 +163,7 @@ test('an EMP stops flight for three seconds but not jumping, and the server enfo
   const after = (await row(b)).correction;
   console.log(`cheater corrected ${after - before} times; others see them at y=${server}, floor ${FLOOR_Y}`);
   expect(after, 'moves were rejected').toBeGreaterThan(before);
-  expect(FLOOR_Y - server, 'and nobody saw them fly').toBeLessThan(140);
+  // The server allows a hop plus a small burst of movement credit before it snaps them back
+  // (about 130 + 96 px); flying for the whole 1.2 s would have carried them over 500 px.
+  expect(FLOOR_Y - server, 'and nobody saw them fly').toBeLessThan(240);
 });
