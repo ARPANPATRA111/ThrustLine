@@ -66,3 +66,24 @@ describe('pickSpot', () => {
     expect(spots).toContainEqual(pickSpot(spots, [], [], r, -1));
   });
 });
+
+describe('pickSpot for moving pickups', () => {
+  const row = Array.from({ length: 60 }, (_, tx) => ({ tx, ty: 10 }));
+  const rng = () => { let x = 7; return () => ((x = (x * 16807) % 2147483647) / 2147483647); };
+
+  it('lands well away from where the item was last', () => {
+    const r = rng();
+    const last = { tx: 30, ty: 10 };
+    for (let i = 0; i < 100; i++) expect(Math.abs(pickSpot(row, [], [], r, Infinity, [], last).tx - last.tx)).toBeGreaterThanOrEqual(20);
+  });
+
+  it('only keeps fixed crates from being landed on, not a wide circle around them', () => {
+    const r = rng();
+    const crates = [{ tx: 20, ty: 10 }, { tx: 40, ty: 10 }];
+    const seen = new Set<number>();
+    for (let i = 0; i < 400; i++) seen.add(pickSpot(row, [], [], r, Infinity, crates).tx);
+    for (const c of crates) for (const tx of [c.tx - 1, c.tx, c.tx + 1]) expect(seen.has(tx)).toBe(false);
+    expect(seen.has(23)).toBe(true);
+    expect(seen.has(37)).toBe(true);
+  });
+});

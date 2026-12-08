@@ -21,6 +21,8 @@ export const AirdropJob = __t.object("AirdropJob", {
   scheduledAt: __t.scheduleAt(),
   roomId: __t.u64(),
   roundNo: __t.u32(),
+  lastTx: __t.u16(),
+  lastTy: __t.u16(),
 });
 export type AirdropJob = __Infer<typeof AirdropJob>;
 

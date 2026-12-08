@@ -5,6 +5,7 @@ import { BitmapText, Container, Sprite, type Texture } from 'pixi.js';
 import { FLAG_GROUNDED, FLAG_JETTING, PLAYER_H } from '@shared/config';
 import { SLOT_BADGE, SLOT_BOOTS, SLOT_EYES, SLOT_HEAD, SLOT_SUIT, unpackLook } from '@shared/cosmetics';
 import { FONT } from './font';
+import { HAT_ANCHOR_Y } from './atlas';
 
 export const PLAYER_COLORS = [0x22d3ee, 0xf472b6, 0xa3e635, 0xfbbf24, 0xa78bfa, 0xfb7185, 0x2dd4bf, 0xe5e7eb, 0x60a5fa, 0xfb923c, 0x86efac, 0xc4a484];
 export const PLAYER_CSS = ['#22D3EE', '#F472B6', '#A3E635', '#FBBF24', '#A78BFA', '#FB7185', '#2DD4BF', '#E5E7EB', '#60A5FA', '#FB923C', '#86EFAC', '#C4A484'];
@@ -165,6 +166,7 @@ export class SoldierView {
       if (tex) s.texture = tex;
     };
     use(this.hat, items[SLOT_HEAD] ? `hat${items[SLOT_HEAD]}` : null);
+    this.hat.anchor.set(0.5, HAT_ANCHOR_Y[items[SLOT_HEAD]] ?? 1);
     use(this.suit, items[SLOT_SUIT] ? `suit${items[SLOT_SUIT]}` : null);
     use(this.medal, items[SLOT_BADGE] ? `medal${items[SLOT_BADGE]}` : null);
     for (const b of this.boots) use(b, items[SLOT_BOOTS] ? `boot${items[SLOT_BOOTS]}` : null);
@@ -216,7 +218,8 @@ export class SoldierView {
     this.visor.y = this.helmet.y;
     this.hat.position.set(1, this.helmet.y - 5);
     this.suit.y = this.torso.y;
-    this.medal.position.set(4, this.torso.y - 3);
+    // Low on the chest, where the arm never covers it.
+    this.medal.position.set(-3, this.torso.y + 5);
 
     this.flame.visible = jetting;
     if (jetting) {

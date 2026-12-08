@@ -614,6 +614,9 @@ const airdropJob = table(
     scheduledAt: t.scheduleAt(),
     roomId: t.u64().index('btree'),
     roundNo: t.u32(),
+    /** Where the previous crate landed (0, 0 for none), so the next one lands elsewhere. */
+    lastTx: t.u16().default(0),
+    lastTy: t.u16().default(0),
   },
 );
 const hillJob = table(
@@ -1082,10 +1085,17 @@ function livePositions(ctx: Ctx, roomId: bigint): Point[] {
 }
 
 /** A fresh spot for a pickup. `self` is the row being moved, if it already exists. */
-function freshSpot(ctx: Ctx, r: RoomRow, spots: readonly TilePos[], self?: bigint): TilePos {
-  const taken = [...ctx.db.pickup.roomId.filter(r.id)].filter((pk) => pk.id !== self);
+function freshSpot(ctx: Ctx, r: RoomRow, spots: readonly TilePos[], self?: bigint, last?: TilePos): TilePos {
+  const others = [...ctx.db.pickup.roomId.filter(r.id)].filter((pk) => pk.id !== self);
+  const moving = others.filter((pk) => movesAround(pk.kind) || pk.kind === PICKUP_DROP);
+  const fixed = others.filter((pk) => !movesAround(pk.kind) && pk.kind !== PICKUP_DROP);
   // Leave a body's height of margin over the rising acid.
-  return pickSpot(spots, taken, livePositions(ctx, r.id), () => ctx.random(), acidLine(r, nowMicros(ctx)) - C.PLAYER_H);
+  return pickSpot(spots, moving, livePositions(ctx, r.id), () => ctx.random(), acidLine(r, nowMicros(ctx)) - C.PLAYER_H, fixed, last);
+}
+
+/** A whole number of seconds somewhere in [lo, hi]. */
+function secondsIn(ctx: Ctx, [lo, hi]: number[]): number {
+  return ctx.random.integerInRange(lo, hi);
 }
 
 /** Choose a spawn with the smart-spawn rules (section 4) and spawn the player there. */
@@ -1836,8 +1846,8 @@ function beginRound(ctx: Ctx, r: RoomRow): void {
     ctx.db.hillJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + SEC), roomId: r.id, roundNo: started.roundNo });
   }
   if (started.match.airdrops && started.rules.pickups && pickupActive(started.mode, PICKUP_DROP)) {
-    const first = started.dev ? C.AIRDROP_FIRST_DEV_SEC : C.AIRDROP_FIRST_SEC;
-    ctx.db.airdropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + secToMicros(first)), roomId: r.id, roundNo: started.roundNo });
+    const first = started.dev ? C.AIRDROP_FIRST_DEV_SEC : secondsIn(ctx, C.AIRDROP_FIRST_SEC);
+    ctx.db.airdropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + secToMicros(first)), roomId: r.id, roundNo: started.roundNo, lastTx: 0, lastTy: 0 });
   }
 }
 
@@ -1845,16 +1855,30 @@ export const choosePrimary = spacetimedb.reducer({ weapon: t.u8() }, (ctx, { wea
   const { p, r } = requireMember(ctx);
   if (!isPrimary(weapon)) throw new SenderError('Not a primary weapon');
   // Allowed weapons follow `primary`, so changing it mid-life would be an instant swap to a gun
-  // the player never spawned with, carrying the old gun's magazine.
-  if (r.state === ROOM_PLAYING && p.alive) throw new SenderError('Pick your primary while respawning');
+  // the player never spawned with, carrying the old gun's magazine. Right after spawning, before
+  // the first shot, a late pick still counts: the player gets the new gun fully loaded.
+  if (r.state === ROOM_PLAYING && p.alive) {
+    if (!justSpawned(ctx, p)) throw new SenderError('Pick your primary while respawning');
+    const gun = effectivePrimary(r.mode, weapon);
+    const next = { ...p, primary: weapon, weapon: defaultWeapon(r.mode, weapon), mag: primaryMag(gun), reserve: primaryReserve(gun), reloadUntilMicros: 0n };
+    ctx.db.player.identity.update(next);
+    const ps = ctx.db.pstate.identity.find(p.identity);
+    if (ps) ctx.db.pstate.identity.update({ ...ps, weapon: next.weapon });
+    return;
+  }
   ctx.db.player.identity.update({ ...p, primary: weapon });
 });
+
+/** Still inside spawn protection, which the first shot ends: a fresh life nobody has used yet. */
+function justSpawned(ctx: Ctx, p: PlayerRow): boolean {
+  return p.alive && p.power === 0 && isProtected(p, nowMicros(ctx));
+}
 
 /** One grenade type per life, for the same reason as the gun: pick it while waiting to deploy. */
 export const chooseGrenade = spacetimedb.reducer({ kind: t.u8() }, (ctx, { kind }) => {
   const { p, r } = requireMember(ctx);
   if (!isCarriedNade(kind)) throw new SenderError('Unknown grenade');
-  if (r.state === ROOM_PLAYING && p.alive) throw new SenderError('Pick your grenade while respawning');
+  if (r.state === ROOM_PLAYING && p.alive && !justSpawned(ctx, p)) throw new SenderError('Pick your grenade while respawning');
   ctx.db.player.identity.update({ ...p, nade: kind });
 });
 
@@ -2781,8 +2805,10 @@ export const airdrop = spacetimedb.reducer({ onSchedule: airdropJob }, { job: ai
   const r = ctx.db.room.id.find(job.roomId);
   if (!r || r.roundNo !== job.roundNo || r.state !== ROOM_PLAYING) return;
   const now = nowMicros(ctx);
+  let landed = { tx: job.lastTx, ty: job.lastTy };
   if (![...ctx.db.pickup.roomId.filter(r.id)].some((pk) => pk.kind === PICKUP_DROP)) {
-    const spot = freshSpot(ctx, r, mapOf(r).drops);
+    const spot = freshSpot(ctx, r, mapOf(r).drops, undefined, job.lastTx || job.lastTy ? landed : undefined);
+    landed = spot;
     const landAt = now + secToMicros(C.AIRDROP_FALL_SEC);
     const options = powerOptions(r.mode);
     const content = options[ctx.random.integerInRange(0, options.length - 1)];
@@ -2790,7 +2816,7 @@ export const airdrop = spacetimedb.reducer({ onSchedule: airdropJob }, { job: ai
     ctx.db.pickupJob.insert({ scheduledId: 0n, scheduledAt: atMicros(landAt), pickupId: pk.id, roomId: r.id });
     ctx.db.noticeEv.insert({ roomId: r.id, kind: content === W_ROCKET ? C.NOTICE_AIRDROP_ROCKET : C.NOTICE_AIRDROP, x: spot.tx * C.TILE, y: spot.ty * C.TILE });
   }
-  ctx.db.airdropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + secToMicros(C.AIRDROP_EVERY_SEC)), roomId: r.id, roundNo: r.roundNo });
+  ctx.db.airdropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(now + secToMicros(secondsIn(ctx, C.AIRDROP_EVERY_SEC))), roomId: r.id, roundNo: r.roundNo, lastTx: landed.tx, lastTy: landed.ty });
 });
 
 /** Once a second during a King of the Hill round: score whoever holds the zone, move it on time. */
@@ -2974,7 +3000,7 @@ export const restorePickup = spacetimedb.reducer({ onSchedule: pickupJob }, { jo
   const pk = ctx.db.pickup.id.find(job.pickupId);
   if (!pk) return;
   const r = ctx.db.room.id.find(pk.roomId);
-  const at = r && movesAround(pk.kind) ? freshSpot(ctx, r, mapOf(r).spots, pk.id) : pk;
+  const at = r && movesAround(pk.kind) ? freshSpot(ctx, r, mapOf(r).spots, pk.id, pk) : pk;
   ctx.db.pickup.id.update({ ...pk, tx: at.tx, ty: at.ty, availableAtMicros: 0n });
 });
 

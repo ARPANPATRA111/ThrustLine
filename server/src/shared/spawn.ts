@@ -1,5 +1,5 @@
 // Smart spawn selection: never next to where you died, and far from living enemies.
-import { SPAWN_MIN_DIST_FROM_DEATH, SPAWN_RANDOM_TOP_N, SPOT_MIN_GAP_TILES, SPOT_MIN_PLAYER_PX } from './config';
+import { SPAWN_MIN_DIST_FROM_DEATH, SPAWN_RANDOM_TOP_N, SPOT_CRATE_GAP_TILES, SPOT_MIN_GAP_TILES, SPOT_MIN_PLAYER_PX, SPOT_MOVE_TILES } from './config';
 import { type TilePos, spawnWorldPos } from './map';
 
 export interface Point {
@@ -42,16 +42,19 @@ export function shuffledSpawnOrder(count: number, random: () => number): number[
 }
 
 /**
- * A random spot for a pickup: spread out from the other pickups, away from living players and
- * above `maxFeetY`. With nothing that clear, any spot above the acid will do.
+ * A random spot for a moving pickup (health, shield, airdrop): spread out from the other moving
+ * pickups (`taken`), clear of the fixed crates, away from living players, above `maxFeetY`, and
+ * well away from `last`, where this item was before. Each rule gives way when nothing meets it.
  */
-export function pickSpot(spots: readonly TilePos[], taken: readonly TilePos[], players: readonly Point[], random: () => number, maxFeetY = Infinity): TilePos {
-  const safe = spots.filter((s) => spawnWorldPos(s).y <= maxFeetY);
+export function pickSpot(spots: readonly TilePos[], taken: readonly TilePos[], players: readonly Point[], random: () => number, maxFeetY = Infinity, fixed: readonly TilePos[] = [], last?: TilePos): TilePos {
+  const dist = (a: TilePos, b: TilePos) => Math.hypot(a.tx - b.tx, a.ty - b.ty);
+  const safe = spots.filter((s) => spawnWorldPos(s).y <= maxFeetY && fixed.every((f) => dist(f, s) >= SPOT_CRATE_GAP_TILES));
   const open = safe.filter((s) => {
     const p = spawnWorldPos(s);
-    return taken.every((t) => Math.hypot(t.tx - s.tx, t.ty - s.ty) >= SPOT_MIN_GAP_TILES)
+    return taken.every((t) => dist(t, s) >= SPOT_MIN_GAP_TILES)
       && players.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= SPOT_MIN_PLAYER_PX);
   });
-  const pool = open.length > 0 ? open : safe.length > 0 ? safe : spots;
+  const moved = last ? open.filter((s) => dist(s, last) >= SPOT_MOVE_TILES) : open;
+  const pool = moved.length > 0 ? moved : open.length > 0 ? open : safe.length > 0 ? safe : spots;
   return pool[Math.floor(random() * pool.length) % pool.length];
 }

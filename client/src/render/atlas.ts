@@ -126,9 +126,8 @@ const HATS: Draw[] = [
   (g) => { g.beginPath(); g.moveTo(4, 17); g.quadraticCurveTo(5, 6, 13, 6); g.quadraticCurveTo(21, 6, 21, 17); g.closePath(); fillStroke(g, '#ff4d6d', 1.5); rr(g, 15, 14, 10, 4, 2); fillStroke(g, '#c2324e', 1.5); g.fillStyle = '#ffffff'; g.fillRect(11, 8, 4, 2); },
   // Beanie
   (g) => { g.beginPath(); g.moveTo(3, 17); g.quadraticCurveTo(3, 5, 13, 5); g.quadraticCurveTo(23, 5, 23, 17); g.closePath(); fillStroke(g, '#7c5cff', 1.5); rr(g, 2, 13, 22, 5, 2); fillStroke(g, '#5b3fd6', 1.5); g.beginPath(); g.arc(13, 4, 3, 0, Math.PI * 2); fillStroke(g, '#e6ecff', 1.2); },
-  // Headphones
-  (g) => { g.beginPath(); g.arc(13, 17, 10, Math.PI, 0); g.lineWidth = 3; g.strokeStyle = OUTLINE; g.stroke(); g.lineWidth = 1.6; g.strokeStyle = '#cfd8ff'; g.stroke(); rr(g, 0, 12, 6, 8, 2); fillStroke(g, '#22d3ee', 1.4); rr(g, 20, 12, 6, 8, 2); fillStroke(g, '#22d3ee', 1.4); },
-  // Mohawk
+  // Headphones: the band arcs over the helmet and the cups sit on its sides (see HAT_ANCHOR_Y)
+  (g) => { g.beginPath(); g.arc(13, 13, 10, Math.PI, 0); g.lineWidth = 3; g.strokeStyle = OUTLINE; g.stroke(); g.lineWidth = 1.6; g.strokeStyle = '#cfd8ff'; g.stroke(); rr(g, 0, 10, 6, 9, 2); fillStroke(g, '#22d3ee', 1.4); rr(g, 20, 10, 6, 9, 2); fillStroke(g, '#22d3ee', 1.4); },
   (g) => { g.beginPath(); g.moveTo(6, 18); for (let i = 0; i < 5; i++) { g.lineTo(7 + i * 3.4, 4 + (i % 2) * 3); g.lineTo(9 + i * 3.4, 15); } g.lineTo(23, 18); g.closePath(); fillStroke(g, '#7cff4f', 1.4); },
   // Top hat
   (g) => { rr(g, 7, 1, 13, 15, 1.5); fillStroke(g, '#1b2033', 1.5); g.fillStyle = '#ff4d6d'; g.fillRect(8, 11, 11, 3); rr(g, 2, 15, 23, 4, 2); fillStroke(g, '#1b2033', 1.5); },
@@ -141,39 +140,41 @@ const HATS: Draw[] = [
   // Crest
   (g) => { g.beginPath(); g.moveTo(5, 19); g.quadraticCurveTo(2, 8, 10, 1); g.quadraticCurveTo(10, 8, 14, 9); g.quadraticCurveTo(16, 3, 21, 2); g.quadraticCurveTo(19, 10, 23, 19); g.closePath(); fillStroke(g, '#ff6fd8', 1.4); g.beginPath(); g.moveTo(9, 18); g.quadraticCurveTo(9, 11, 12, 8); g.quadraticCurveTo(14, 13, 19, 18); g.closePath(); g.fillStyle = '#ffd54a'; g.fill(); },
 ];
-const EYES_W = 14;
+/** The visor is 12 wide; glasses stay inside the helmet's front the same way. */
+const EYES_W = 12;
 const EYES_H = 9;
 const EYES: Draw[] = [
   () => {},
   // Round specs
-  (g) => { for (const x of [4, 10]) { g.beginPath(); g.arc(x, 4.5, 3, 0, Math.PI * 2); g.fillStyle = 'rgba(191,246,255,0.75)'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = OUTLINE; g.stroke(); } },
+  (g) => { for (const x of [3.2, 8.8]) { g.beginPath(); g.arc(x, 4.5, 2.6, 0, Math.PI * 2); g.fillStyle = 'rgba(191,246,255,0.75)'; g.fill(); g.lineWidth = 1.4; g.strokeStyle = OUTLINE; g.stroke(); } },
   // Goggles
-  (g) => { rr(g, 0, 2, 14, 6, 3); fillStroke(g, '#ff9f45', 1.5); g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(3, 3.5, 3, 1.5); g.fillRect(9, 3.5, 3, 1.5); },
+  (g) => { rr(g, 0.5, 2, 11, 5.5, 2.6); fillStroke(g, '#ff9f45', 1.4); g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(2.5, 3.4, 2.5, 1.4); g.fillRect(7, 3.4, 2.5, 1.4); },
   // Cyclops
-  (g) => { rr(g, 1, 1.5, 12, 6, 3); fillStroke(g, '#ff3b5c', 1.5); g.fillStyle = '#ffd1dc'; g.fillRect(4, 3, 6, 1.5); },
+  (g) => { rr(g, 0.5, 1.5, 11, 6, 3); fillStroke(g, '#ff3b5c', 1.4); g.fillStyle = '#ffd1dc'; g.fillRect(3.5, 3, 5, 1.5); },
   // Shades
-  (g) => { g.beginPath(); g.moveTo(0, 2); g.lineTo(14, 2); g.lineTo(12, 7.5); g.lineTo(2, 7); g.closePath(); fillStroke(g, '#11141f', 1.4); g.fillStyle = 'rgba(255,255,255,0.7)'; g.fillRect(8, 3, 3, 1.2); },
+  (g) => { g.beginPath(); g.moveTo(0.5, 2); g.lineTo(11.5, 2); g.lineTo(10.5, 7); g.lineTo(1.5, 6.5); g.closePath(); fillStroke(g, '#11141f', 1.3); g.fillStyle = 'rgba(255,255,255,0.7)'; g.fillRect(7, 3, 2.5, 1.2); },
   // Star specs
-  (g) => { for (const x of [3.8, 10.2]) { g.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 1.6 : 3.8; const a = -Math.PI / 2 + (i * Math.PI) / 5; g.lineTo(x + Math.cos(a) * r, 4.5 + Math.sin(a) * r); } g.closePath(); fillStroke(g, '#f472b6', 1.2); } },
+  (g) => { for (const x of [3, 9]) { g.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 1.3 : 3; const a = -Math.PI / 2 + (i * Math.PI) / 5; g.lineTo(x + Math.cos(a) * r, 4.6 + Math.sin(a) * r); } g.closePath(); fillStroke(g, '#f472b6', 1.1); } },
   // Laser eye
-  (g) => { rr(g, 0, 2.5, 9, 4, 2); fillStroke(g, '#2a0a12', 1.4); g.fillStyle = '#ff3b5c'; g.fillRect(2, 3.6, 6, 1.8); g.fillStyle = 'rgba(255,59,92,0.55)'; g.fillRect(9, 3.9, 5, 1.2); },
+  (g) => { rr(g, 0.5, 2.5, 8.5, 4, 2); fillStroke(g, '#2a0a12', 1.3); g.fillStyle = '#ff3b5c'; g.fillRect(2, 3.6, 5.5, 1.8); g.fillStyle = 'rgba(255,59,92,0.6)'; g.fillRect(9, 3.9, 3, 1.2); },
 ];
+// The helmet covers the top of the torso and the arm its middle, so patterns sit low and bold.
 const SUITS: Draw[] = [
   () => {},
   // Stripes
-  (g) => { g.fillStyle = 'rgba(11,16,32,0.32)'; for (let y = 5; y < 24; y += 5) g.fillRect(0, y, 20, 2.2); },
+  (g) => { g.fillStyle = 'rgba(11,16,32,0.5)'; for (const y of [13, 18, 23]) g.fillRect(0, y, 20, 2.5); },
   // Chevron
-  (g) => { g.beginPath(); g.moveTo(1, 6); g.lineTo(10, 14); g.lineTo(19, 6); g.lineTo(19, 10); g.lineTo(10, 18); g.lineTo(1, 10); g.closePath(); g.fillStyle = 'rgba(255,255,255,0.75)'; g.fill(); },
+  (g) => { g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 2.2; g.lineJoin = 'round'; for (const y of [13, 18]) { g.beginPath(); g.moveTo(3, y); g.lineTo(10, y + 4.5); g.lineTo(17, y); g.stroke(); } },
   // Camo
-  (g) => { g.fillStyle = 'rgba(30,48,22,0.45)'; for (const [x, y, rx, ry] of [[5, 6, 5, 3], [14, 11, 6, 3.5], [6, 18, 5, 3], [15, 21, 4, 3]]) { g.beginPath(); g.ellipse(x, y, rx, ry, 0.4, 0, Math.PI * 2); g.fill(); } g.fillStyle = 'rgba(120,90,40,0.4)'; g.beginPath(); g.ellipse(11, 4, 4, 2, 0, 0, Math.PI * 2); g.fill(); },
+  (g) => { for (const [x, y, rx, ry, c] of [[5, 14, 4.5, 2.6, 'rgba(32,64,26,0.6)'], [14, 17, 5, 3, 'rgba(32,64,26,0.6)'], [6, 21, 4, 2.6, 'rgba(110,84,40,0.6)'], [13, 23, 4, 2.4, 'rgba(18,30,14,0.6)'], [11, 12, 3, 1.8, 'rgba(110,84,40,0.6)']] as [number, number, number, number, string][]) { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0.35, 0, Math.PI * 2); g.fill(); } },
   // Circuit
-  (g) => { g.strokeStyle = 'rgba(11,16,32,0.55)'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(3, 4); g.lineTo(3, 12); g.lineTo(9, 12); g.lineTo(9, 20); g.moveTo(16, 3); g.lineTo(16, 9); g.lineTo(12, 9); g.moveTo(14, 22); g.lineTo(14, 15); g.stroke(); g.fillStyle = '#22d3ee'; for (const [x, y] of [[3, 4], [9, 20], [12, 9], [14, 15]]) g.fillRect(x - 1.3, y - 1.3, 2.6, 2.6); },
+  (g) => { g.strokeStyle = 'rgba(11,16,32,0.7)'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(3, 12); g.lineTo(3, 18); g.lineTo(9, 18); g.lineTo(9, 24); g.moveTo(17, 13); g.lineTo(13, 13); g.lineTo(13, 21); g.lineTo(16, 21); g.stroke(); g.fillStyle = '#ffd54a'; for (const [x, y] of [[3, 12], [9, 24], [17, 13], [16, 21]]) { g.beginPath(); g.arc(x, y, 1.5, 0, Math.PI * 2); g.fill(); } },
   // Hazard
-  (g) => { g.fillStyle = '#ffd54a'; g.fillRect(0, 11, 20, 7); g.fillStyle = '#11141f'; for (let x = -6; x < 22; x += 5) { g.beginPath(); g.moveTo(x, 18); g.lineTo(x + 2.5, 18); g.lineTo(x + 9.5, 11); g.lineTo(x + 7, 11); g.closePath(); g.fill(); } },
-  // Gilded
-  (g) => { g.strokeStyle = '#ffd54a'; g.lineWidth = 2; rr(g, 2.5, 2.5, 15, 21, 6.5); g.stroke(); g.fillStyle = '#ffd54a'; g.fillRect(1, 15, 18, 3); g.fillStyle = '#fff1b0'; g.fillRect(8.5, 14.5, 3, 4); },
-  // Starfield
-  (g) => { g.fillStyle = 'rgba(14,18,48,0.82)'; g.fillRect(0, 0, 20, 26); g.fillStyle = '#ffffff'; for (const [x, y, r] of [[4, 5, 1], [13, 4, 0.8], [16, 11, 1.2], [7, 13, 0.7], [11, 19, 1], [4, 21, 0.8], [15, 22, 0.7]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); } g.fillStyle = '#ff6fd8'; g.beginPath(); g.arc(9, 8, 1.4, 0, Math.PI * 2); g.fill(); },
+  (g) => { g.fillStyle = '#ffd54a'; g.fillRect(0, 14, 20, 7); g.fillStyle = '#11141f'; for (let x = -6; x < 22; x += 5) { g.beginPath(); g.moveTo(x, 21); g.lineTo(x + 2.5, 21); g.lineTo(x + 9.5, 14); g.lineTo(x + 7, 14); g.closePath(); g.fill(); } },
+  // Gilded: a gold belt, buckle and hem
+  (g) => { g.fillStyle = '#ffd54a'; g.fillRect(0, 16, 20, 3); g.fillRect(0, 23, 20, 2); g.fillStyle = '#fff1b0'; g.fillRect(8.5, 15.5, 3, 4); g.fillStyle = 'rgba(11,16,32,0.6)'; g.fillRect(9.4, 16.6, 1.2, 1.8); },
+  // Starfield: night sky over the suit, the player's colour still showing through
+  (g) => { g.fillStyle = 'rgba(14,18,48,0.62)'; g.fillRect(0, 0, 20, 26); g.fillStyle = '#ffffff'; for (const [x, y, r] of [[4, 14, 1], [15, 13, 1.1], [8, 18, 0.8], [13, 20, 1.2], [5, 23, 0.9], [16, 24, 0.8], [10, 24, 0.7]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); } g.fillStyle = '#ff6fd8'; g.beginPath(); g.arc(11, 15.5, 1.3, 0, Math.PI * 2); g.fill(); },
 ];
 const BOOTS: Draw[] = [
   () => {},
@@ -189,12 +190,15 @@ const BOOTS: Draw[] = [
   (g) => { rr(g, 1, 0, 8, 6, 2); fillStroke(g, '#56628f', 1.3); g.fillStyle = '#ff9f45'; g.fillRect(2, 5.2, 6, 1.8); },
 ];
 const MEDAL_COLORS = ['#d08b57', '#c5cde6', '#ffc94a', '#5ee8d0', '#7fb4ff', '#ff6fd8'];
-const medal = (color: string): Draw => (g) => { g.fillStyle = '#3d8bff'; g.beginPath(); g.moveTo(1.5, 0); g.lineTo(7.5, 0); g.lineTo(6, 4.5); g.lineTo(3, 4.5); g.closePath(); g.fill(); g.beginPath(); g.arc(4.5, 7.5, 3.3, 0, Math.PI * 2); fillStroke(g, color, 1.2); };
+const medal = (color: string): Draw => (g) => { g.fillStyle = '#3d8bff'; g.beginPath(); g.moveTo(2, 0); g.lineTo(9, 0); g.lineTo(7.5, 5.5); g.lineTo(3.5, 5.5); g.closePath(); g.fill(); g.lineWidth = 1; g.strokeStyle = OUTLINE; g.stroke(); g.beginPath(); g.arc(5.5, 9.5, 4, 0, Math.PI * 2); fillStroke(g, color, 1.3); g.fillStyle = 'rgba(255,255,255,0.7)'; g.fillRect(4, 7.6, 2, 1.4); };
 HATS.forEach((draw, i) => i && PARTS.push({ name: `hat${i}`, w: HAT_W, h: HAT_H, draw }));
 EYES.forEach((draw, i) => i && PARTS.push({ name: `eyes${i}`, w: EYES_W, h: EYES_H, draw }));
 SUITS.forEach((draw, i) => i && PARTS.push({ name: `suit${i}`, w: 20, h: 26, draw: (g, w, h) => { rr(g, 1, 1, 18, 24, 8); g.save(); g.clip(); draw(g, w, h); g.restore(); } }));
 BOOTS.forEach((draw, i) => i && PARTS.push({ name: `boot${i}`, w: 10, h: 7, draw }));
-MEDAL_COLORS.forEach((c, i) => PARTS.push({ name: `medal${i + 1}`, w: 9, h: 11, draw: medal(c) }));
+MEDAL_COLORS.forEach((c, i) => PARTS.push({ name: `medal${i + 1}`, w: 11, h: 14, draw: medal(c) }));
+
+/** Where each hat hangs from its anchor: most sit on the helmet, headphones wrap round it. */
+export const HAT_ANCHOR_Y = HATS.map((_, i) => (i === 3 ? 0.65 : 1));
 
 /** Draw one atlas part into a 2D context (for DOM previews). */
 export function drawPart(g: CanvasRenderingContext2D, name: string, x: number, y: number, ax = 0.5, ay = 0.5, flipX = false): void {

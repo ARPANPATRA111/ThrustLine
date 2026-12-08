@@ -673,7 +673,9 @@ async function boot(): Promise<void> {
     const choosing = room.state === 3;
     const dead = !me.alive && !ended && !choosing;
     input.enabled = !ended && !choosing && !menuOpen;
-    showOverlay('scr-respawn', dead && !menuOpen && !game.inKillcam);
+    // The loadout picks stay up through the killcam, or the replay would eat most of the wait.
+    showOverlay('scr-respawn', dead && !menuOpen);
+    $('scr-respawn').classList.toggle('replay', game.inKillcam);
     $('btn-skip-killcam').classList.toggle('hidden', !game.inKillcam);
     showOverlay('scr-loadout', choosing && !menuOpen);
     if (choosing) renderLoadout(me, room);
