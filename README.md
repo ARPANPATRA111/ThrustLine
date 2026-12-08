@@ -4,7 +4,7 @@ A side-view jetpack shooter for 1–12 players, free-for-all or red vs blue, in 
 and laptops and as an Android app. Riggers, jetpack contractors, fight over abandoned sky
 refineries above an acid sea.
 
-**Play:** https://thrustline-drab.vercel.app · **Website:** https://thrustline.pages.dev · **Android:** [android/](android/README.md) · **Database:** SpacetimeDB Maincloud, `thrustline-zhtm`
+**Play:** https://thrustline-drab.vercel.app · **Website:** https://thrustline.pages.dev · **Android:** [android/](android/README.md) · **Servers:** SpacetimeDB on an Oracle Cloud VM in Hyderabad (home), Maincloud in Virginia (US East matches)
 
 ![Gameplay](docs/screenshots/gameplay.png)
 
@@ -66,7 +66,8 @@ you until you die. Quick Play rotates the maps and objectives.
 - **Bounty:** a 3-kill streak makes you glow gold and worth +50 to whoever stops you.
 - **Frenzy:** in the last minute damage is ×1.5 and fuel refills twice as fast. In the last 30 s
   the acid rises from the floor.
-- **Pickups:** health, shields, ammo and grenade crates, and an airdrop every minute with a railgun
+- **Pickups:** ammo and grenade crates; health, shields and an airdrop (about once a minute) that
+  land somewhere new each time; the airdrop holds a railgun
   (pierces bodies, and everyone sees its laser sight) or a rocket launcher (bursts on impact; try a
   rocket jump).
 - **Radar:** an enemy shows on the minimap only for a few seconds after they fire.
@@ -129,7 +130,7 @@ BASE_URL=https://thrustline-drab.vercel.app PLAYERS=2 npx playwright test smoke 
 ```bash
 spacetime login                      # once (browser)
 vercel login                         # once
-npm run deploy                       # typecheck, tests, generate, publish to Maincloud, build, vercel --prod
+npm run deploy                       # typecheck, tests, generate, publish to every server, build, vercel --prod
 ```
 
 `npm run deploy` publishes the module to the database named in `client/.env.production` and deploys
@@ -220,8 +221,12 @@ More: [docs/GAME_GUIDE.md](docs/GAME_GUIDE.md) (full explanation) ·
 | Client SDK | `spacetimedb` npm package | Typed bindings generated from the module |
 | Android | Trusted Web Activity (Kotlin) | A tiny app that runs this site in Chrome and updates with it |
 | Tests | Vitest + Playwright | Unit tests for the simulation; real multi-browser games end to end |
-| Hosting | Vercel + SpacetimeDB Maincloud | Static client on a CDN; managed database |
+| Hosting | Vercel + self-hosted SpacetimeDB (Oracle Cloud Always Free) + Maincloud | Static client on a CDN; the home server near most players, a free managed server for the US |
 
 All art and sound are generated in code at load. The only bundled assets are two open-licence (OFL)
 fonts, Russo One and Chakra Petch. The whole client is about 240 KB of gzipped JavaScript and CSS
 plus 37 KB of fonts.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The original design brief is in [docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md).

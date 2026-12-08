@@ -166,6 +166,8 @@ export class Actor {
       this.snapTo(row.cx, row.cy);
       snapped = 'correct';
     }
+    // A pick that landed just after spawning: the server swapped the gun in our hands.
+    if (row.alive && !snapped && row.primary !== this.primary && this.alive) this.weapon = row.weapon;
     this.alive = row.alive;
     this.primary = row.primary;
     this.mag = row.mag;

@@ -55,8 +55,12 @@ export const HEALTH_PACK_HP = 50;
 export const GRENADE_CRATE_MAX = 3;
 /** Pickup hit box is one tile centred on its marker tile. */
 export const PICKUP_SIZE = 32;
-/** Health and shields move each time they come back: this far from each other... */
-export const SPOT_MIN_GAP_TILES = 12;
+/** Health, shields and airdrops land somewhere new each time: this far from each other... */
+export const SPOT_MIN_GAP_TILES = 8;
+/** ...this far from where the same item was last, when the map allows... */
+export const SPOT_MOVE_TILES = 20;
+/** ...not right on top of a fixed ammo or grenade crate... */
+export const SPOT_CRATE_GAP_TILES = 2;
 /** ...and this far from any living player, so nobody just waits for one to appear underfoot. */
 export const SPOT_MIN_PLAYER_PX = 320;
 /** A spot this close to a spawn point is never used. */
@@ -78,9 +82,10 @@ export const ROCKET_DIRECT_DAMAGE = 100;
 export const ROCKET_SPLASH_MAX = 80;
 /** Your own rocket hurts you half as much, so a rocket jump costs something but is worth it. */
 export const ROCKET_SELF_MUL = 0.5;
-export const AIRDROP_FIRST_SEC = 30;
+/** The first crate comes somewhere in this window, then one every 45 to 75 s. */
+export const AIRDROP_FIRST_SEC = [20, 40];
 export const AIRDROP_FIRST_DEV_SEC = 3;
-export const AIRDROP_EVERY_SEC = 60;
+export const AIRDROP_EVERY_SEC = [45, 75];
 /** How long a crate parachutes down after it is announced, and how fast it falls. */
 export const AIRDROP_FALL_SEC = 4;
 export const AIRDROP_FALL_PX_PER_SEC = 240;

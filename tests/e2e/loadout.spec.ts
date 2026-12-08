@@ -97,3 +97,21 @@ test('modes with nothing to choose skip the screen', async ({ browser }) => {
   await expect.poll(async () => (await st(a)).me?.alive, { timeout: 3000 }).toBe(true);
   await expect(a.locator('#scr-loadout')).toBeHidden();
 });
+
+test('a pick that lands just after spawning still counts, until the first shot', async ({ browser }) => {
+  const a = await openClient(browser, '?dev=1', 'Late');
+  await a.click('#btn-create');
+  await a.waitForSelector('#scr-lobby:not(.hidden)');
+  await a.click('#btn-start');
+  await expect.poll(async () => (await st(a)).me?.alive, { timeout: 5000 }).toBe(true);
+  const pick = (w: number) => a.evaluate((x) => (window as any).__tl.net.conn.reducers.choosePrimary({ weapon: x }).then(() => 'ok', (e: Error) => e.message), w);
+  // Still inside spawn protection: the sniper goes straight into the player's hands.
+  expect(await pick(3)).toBe('ok');
+  await expect.poll(async () => (await st(a)).me.weapon, { timeout: 3000 }).toBe(3);
+  await expect.poll(async () => a.evaluate(() => (window as any).__tl.game.localRow.mag), { timeout: 3000 }).toBe(4);
+  // Shooting ends the grace: from then on the gun is set for the next life.
+  await a.mouse.move(900, 300);
+  await a.mouse.down(); await a.waitForTimeout(80); await a.mouse.up();
+  await a.waitForTimeout(600);
+  expect(await pick(1)).toContain('respawning');
+});

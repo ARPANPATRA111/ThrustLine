@@ -129,7 +129,7 @@ sent through **event tables**: rows that are broadcast once and never stored.
 | Backend | **SpacetimeDB 2.x** TypeScript module | Database and server in one: tables, server functions (reducers), real-time subscriptions, timers (scheduled reducers) and event broadcast are built in. No separate web server, no REST API, no cache layer to write. | Node.js + Socket.IO + Redis (we would write state sync, persistence and timers ourselves), Firebase (not designed for 20 Hz game state; no server-side validation of physics), Colyseus (a game server, but a separate service to host) |
 | Client SDK | **`spacetimedb` npm package** + generated bindings | Typed tables and reducer calls generated from the server code: a renamed field fails to compile instead of failing at runtime. | Hand-written WebSocket protocol |
 | Build | **Vite** | Instant dev server, static `dist/` output | Webpack |
-| Hosting | **Vercel** (client), **SpacetimeDB Maincloud** (server; a free India server is prepared, see section 19) | Free static hosting with HTTPS and a CDN; managed database server | Netlify, GitHub Pages |
+| Hosting | **Vercel** (client), **self-hosted SpacetimeDB** on an Oracle Cloud Always Free VM in Hyderabad (home server), **SpacetimeDB Maincloud** in Virginia (US East matches) | Free static hosting with HTTPS and a CDN; a free server near most players; a free managed server for the US | Netlify, GitHub Pages |
 | Tests | **Vitest** (unit), **Playwright** (real multi-browser games) | Fast unit tests for the simulation; end-to-end tests that open several real browsers and play | Jest, Cypress |
 | Fonts | Russo One, Chakra Petch (OFL licence, npm `@fontsource`) | Game-like look, bundled locally (no third-party CDN) | System fonts |
 
@@ -500,8 +500,11 @@ Sudden death is off in this objective, since the bases sit low.
 `openRound` starts the round. The gun and grenade are locked while alive, and players joining a round
 in progress get 4 s on the deploy screen. The client saves the last pick and restores it in new rooms.
 
-**Power-ups**: a shield (+50) takes weapon damage before HP; acid ignores it. An airdrop lands every
-minute with a railgun or a rocket launcher (see the weapon table). Rockets and impact grenades
+**Power-ups**: a shield (+50) takes weapon damage before HP; acid ignores it. An airdrop lands
+20–40 s into a round, then every 45–75 s, with a railgun or a rocket launcher (see the weapon
+table). Health, shields and airdrops land on a random open floor tile: at least 8 tiles from each
+other, 2 from a fixed crate, 320 px from any living player, and 20 tiles from where the same item
+was last, relaxing each rule only when nothing on the map meets it. Rockets and impact grenades
 burst on the first body they meet: each player's own packets report contacts as they happen, and
 when one bursts the server also sweeps its flight against everyone's recent positions.
 
@@ -705,11 +708,11 @@ limited by distance (light in fibre covers ~200 km per millisecond, plus routing
 
 | Server | Round trip | Notes |
 | --- | --- | --- |
-| SpacetimeDB Maincloud (Leesburg, Virginia, USA) | ~245–305 ms | **the live server today** |
+| SpacetimeDB Maincloud (Leesburg, Virginia, USA) | ~245–305 ms | the US East match server |
 | Cloudflare Durable Object (via Singapore / Hong Kong / Tokyo) | 87–235 ms | measured with a test probe; not used |
 | AWS Mumbai | ~67 ms | measured only; free for a limited period |
 | Oracle Cloud Mumbai | ~38 ms | measured only; Always Free |
-| Oracle Cloud Hyderabad | ~25 ms | measured only; Always Free |
+| Oracle Cloud Hyderabad | ~25–40 ms | **the home server since 2026-12-03**; Always Free |
 | Same Wi-Fi (laptop as server, LAN mode) | ~2–10 ms | demo fallback |
 
 **Decisions**
@@ -718,12 +721,10 @@ limited by distance (light in fibre covers ~200 km per millisecond, plus routing
    interpolation on the sender's timeline, client-timeline movement checks with an anti-cheat
    budget, lag-compensated hit checks with "cover wins". Result at ~250 ms real ping: 0
    snap-backs and no visible jumps in a hard-flying test.
-2. **Move the server closer (prepared, not done yet)**: Cloudflare was measured but its free routing
-   from this ISP leaves India, so latency was inconsistent. A self-hosted SpacetimeDB on Oracle
-   Cloud's Always Free tier in Hyderabad/Mumbai would give ~25–40 ms with no code change. Until it
-   is set up, the game runs on Maincloud at ~250 ms. Creating the account
-   needs a person (card verification), so the steps are in `deploy/README.md` and the
-   server setup is one script.
+2. **Move the server closer (done 2026-12-03)**: Cloudflare was measured but its free routing
+   from this ISP leaves India, so latency was inconsistent. The game now runs on a self-hosted
+   SpacetimeDB on Oracle Cloud's Always Free tier in Hyderabad (~25–40 ms), set up with one script
+   (`deploy/README.md`). Maincloud stays as a second region for players in the Americas and Europe.
 3. **Why not rewrite the server for Cloudflare?** It would replace a working, tested backend with
    a new one for a gain that depends on the ISP's routing (sometimes no gain at all), while the
    Indian VM gives a larger, consistent gain with zero code changes.
@@ -841,13 +842,12 @@ The server remembers recent positions of every player. When checking a hit it us
 target was at the moment the shooter saw it, so a player with high ping who aimed correctly
 still hits. We still require line of sight to the target's current position ("cover wins").
 
-**Q: Why is your ping ~250 ms and what did you do about it?**
-The managed server is in Virginia, USA; from India the round trip is ~250 ms. In code we made the
-game smooth and fair at that ping (prediction, adaptive interpolation, client-timeline movement
-checks, lag compensation). To lower ping itself we measured alternatives: Cloudflare 87–235 ms
-(routes outside India), Oracle Cloud Hyderabad ~25 ms (Always Free). Today it still runs on
-Maincloud at ~250 ms; moving to an Indian server is prepared (one setup script and a config
-change) but needs an Oracle account, which a person has to create.
+**Q: Why was your ping ~250 ms and what did you do about it?**
+It was ~250 ms while the only server was Maincloud in Virginia, USA. In code we made the game smooth
+and fair at that ping (prediction, adaptive interpolation, client-timeline movement checks, lag
+compensation). To lower ping itself we measured alternatives: Cloudflare 87–235 ms (routes outside
+India), Oracle Cloud Hyderabad ~25 ms (Always Free). The home server moved to Hyderabad, so ping
+from India is now ~40 ms, and Maincloud hosts matches for players nearer to the US.
 
 **Q: How does the client know the server time?**
 NTP-style pings: RTT = now − sent; offset = serverTime − (sent + RTT/2); median of the last five.

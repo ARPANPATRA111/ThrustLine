@@ -761,3 +761,7 @@ kbd.wide { min-width: 110px; }
 }
 
 .region-chip { font: inherit; font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+
+#scr-respawn.replay { background: transparent; }
+#scr-respawn.replay .ring-wrap, #scr-respawn.replay .kill-recap { display: none; }
+#scr-respawn.replay .respawn-card { background: rgba(7, 11, 24, 0.72); }

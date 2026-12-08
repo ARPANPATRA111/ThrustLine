@@ -131,7 +131,12 @@ run `npm run deploy`. Anything earned on the new server stays there.
 
 ## Running the server
 
-- **Everyone connects to this one server**, so players far from it see a higher ping.
+- **Players far from it** can play on a second region (see the end of this page).
+- **If the address changes** (a new IP, or a domain of your own): rerun `setup-server.sh` with the
+  new hostname and update `VITE_STDB_URI` and `VITE_REGIONS`. Browsers keep their saved login,
+  because it is stored under the server's name (`in:thrustline`), not its address, so nobody loses
+  progress as long as the database itself is the same. A domain is still nicer than
+  `<ip>.sslip.io` if you have one.
 - **Backups:** `profile` and `season_board` hold every player's level and season points and cannot be
   rebuilt. The VM keeps a nightly copy in `/var/backups/thrustline`, but that dies with the VM, so
   also back them up off the machine before each deploy.

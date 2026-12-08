@@ -71,8 +71,11 @@ export class Net {
    * friends and the boards; the others only carry rooms.
    */
   constructor(public readonly region: Region = HOME, public readonly account = true) {
-    this.tokenKey = `tl:token:${region.uri}/${region.db}`;
-    this.ownerLock = `tl:owner:${region.uri}/${region.db}`;
+    // Keyed by the server's name, not its address: a new address (an IP change, a domain) keeps
+    // every browser's saved login, and with it the player's progress.
+    this.tokenKey = `tl:token:${region.id}:${region.db}`;
+    this.ownerLock = `tl:owner:${region.id}:${region.db}`;
+    adoptAddressKeyedToken(this.tokenKey, region.db);
   }
 
   identity: Identity | null = null;
@@ -375,6 +378,24 @@ export class Net {
   static set savedRoom(code: string | null) {
     if (code) sessionStorage.setItem(ROOM_KEY, code);
     else sessionStorage.removeItem(ROOM_KEY);
+  }
+}
+
+/**
+ * Logins used to be saved under the server's address (`tl:token:<uri>/<db>`). Carry one over to
+ * the name-keyed slot, whatever address it was saved under; the old entry stays for a rollback.
+ */
+function adoptAddressKeyedToken(key: string, db: string): void {
+  for (const store of [localStorage, sessionStorage]) {
+    if (store.getItem(key)) continue;
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k && k.startsWith('tl:token:') && k.endsWith(`/${db}`) && k.includes('://')) {
+        const token = store.getItem(k);
+        if (token) store.setItem(key, token);
+        break;
+      }
+    }
   }
 }
 
