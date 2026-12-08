@@ -45,6 +45,23 @@ test('the saved identity survives closing the tab, and a second tab plays as a g
   expect(await myKey(third), 'the identity outlives the tab').toBe(key);
 });
 
+test('a login saved under an old server address still opens the same pilot', async ({ browser }) => {
+  const { page: first, ctx } = await openClient(browser, '', 'Mover');
+  const key = await myKey(first);
+  // What an older version left behind: the token filed under the server's address.
+  await first.evaluate(() => {
+    const k = Object.keys(localStorage).find((x) => x.startsWith('tl:token:') && !x.includes('://'))!;
+    const db = k.split(':').pop();
+    localStorage.setItem(`tl:token:wss://203-0-113-9.sslip.io/${db}`, localStorage.getItem(k)!);
+    localStorage.removeItem(k);
+    sessionStorage.clear();
+  });
+  await first.close();
+  const again = await ctx.newPage();
+  await ready(again, '');
+  expect(await myKey(again)).toBe(key);
+});
+
 test('reopening the tab mid-match puts the player straight back in', async ({ browser }) => {
   const { page: host } = await openClient(browser, '?dev=1', 'Anchor');
   await host.click('#btn-create');

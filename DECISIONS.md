@@ -1,6 +1,6 @@
 # Decisions
 
-Every deviation from the build brief, and every non-obvious choice, one line each (decision · reason).
+Every deviation from the [build brief](docs/BUILD_BRIEF.md), and every non-obvious choice, one line each (decision · reason).
 
 ## Tooling and deployment
 
@@ -180,3 +180,4 @@ Every deviation from the build brief, and every non-obvious choice, one line eac
 - Wearables are pure cosmetics packed into one number per profile · they cannot change a match, the server re-checks every piece against the profile when a player joins, and one column migrates trivially.
 - Ranked seasons follow the calendar month and settle lazily, when a player next plays or connects · nothing has to run at midnight, and a player who was away still gets the medal they earned.
 - Regions: one home server keeps all progress; match servers only host rounds · progress split across servers would make a player's rank depend on where they played. A match server trusts a player's level and rating only from a pass the home server signed with a shared secret, and the home server collects finished rounds from the match server rather than the other way round, so the home server needs no new public address.
+- The CSP keeps `'unsafe-eval'` in `script-src` · the SpacetimeDB client SDK compiles its row decoders with `Function(...)` and has no fallback, so without it the game cannot read a single row (checked 2026-12-09 by serving the build with a stricter policy). Everything else in the policy stays strict.
