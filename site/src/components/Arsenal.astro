@@ -1,7 +1,8 @@
 ---
 import { getImage } from 'astro:assets';
 import ArsenalPicker, { type Gear } from './ArsenalPicker';
-import { GRENADES, WEAPONS, W_AR, W_KNIFE, W_PISTOL, W_RAIL, W_SHOTGUN, W_SMG, W_SNIPER } from '../../../server/src/shared/weapons';
+import { GRENADES, WEAPONS, W_AR, W_KNIFE, W_PISTOL, W_RAIL, W_ROCKET, W_SHOTGUN, W_SMG, W_SNIPER, isCarriedNade } from '../../../server/src/shared/weapons';
+import { ROCKET_DIRECT_DAMAGE, ROCKET_SPLASH_MAX } from '../../../server/src/shared/config';
 import w0 from '../assets/game/w0.png';
 import w1 from '../assets/game/w1.png';
 import w2 from '../assets/game/w2.png';
@@ -10,10 +11,11 @@ import w4 from '../assets/game/w4.png';
 import w5 from '../assets/game/w5.png';
 import w6 from '../assets/game/w6.png';
 import w7 from '../assets/game/w7.png';
+import w8 from '../assets/game/w8.png';
 import nade1 from '../assets/game/nade1.png';
 import nade2 from '../assets/game/nade2.png';
 
-const icons = [w0, w1, w2, w3, w4, w5, w6, w7];
+const icons = [w0, w1, w2, w3, w4, w5, w6, w7, w8];
 const MAX = { damage: 150, rate: 14, range: 2400, mag: 35, radius: 210 };
 const pct = (v: number, max: number) => Math.max(4, Math.round((v / max) * 100));
 
@@ -23,7 +25,8 @@ const notes: Record<number, { role: string; text: string }> = {
   [W_SMG]: { role: 'Primary', text: 'Fourteen rounds a second with forgiving spread. Damage falls off past mid range.' },
   [W_SHOTGUN]: { role: 'Primary', text: 'Ten pellets, and all of them at point blank drop a full-health pilot. The recoil launches you.' },
   [W_SNIPER]: { role: 'Primary', text: 'One clean body hit kills. Pinpoint while still, and the camera leads further ahead.' },
-  [W_RAIL]: { role: 'Airdrop', text: 'Airdrop only. Three shots that pierce every body on the line. Walls still stop it.' },
+  [W_RAIL]: { role: 'Airdrop', text: `Airdrop only. ${WEAPONS[W_RAIL].mag} shots that pierce every body on the line. Walls still stop it.` },
+  [W_ROCKET]: { role: 'Airdrop', text: 'Airdrop only. Rockets fly straight and burst on the first wall or body they reach. Fire one at your feet to rocket jump.' },
   [W_KNIFE]: { role: 'Melee', text: 'A short lunge for 55 damage, always in your hand.' },
 };
 
@@ -32,13 +35,16 @@ async function icon(src: ImageMetadata) {
   return { src: img.src, width: src.width, height: src.height };
 }
 
-const guns: Gear[] = await Promise.all([W_PISTOL, W_AR, W_SMG, W_SHOTGUN, W_SNIPER, W_RAIL].map(async (id) => {
+const guns: Gear[] = await Promise.all([W_PISTOL, W_AR, W_SMG, W_SHOTGUN, W_SNIPER, W_RAIL, W_ROCKET].map(async (id) => {
   const w = WEAPONS[id];
-  const damage = w.damage * Math.max(1, w.pellets);
+  // A rocket does its damage as a blast, so the weapon table holds none: show the blast numbers.
+  const damage = id === W_ROCKET ? ROCKET_DIRECT_DAMAGE : w.damage * Math.max(1, w.pellets);
+  const damageText = id === W_ROCKET ? `${ROCKET_DIRECT_DAMAGE} direct, ${ROCKET_SPLASH_MAX} blast`
+    : w.pellets > 1 ? `${w.pellets} × ${w.damage}` : String(damage);
   return {
-    name: w.name, role: notes[id].role, text: notes[id].text, icon: await icon(icons[id]),
+    name: id === W_ROCKET ? 'Rocket launcher' : w.name, role: notes[id].role, text: notes[id].text, icon: await icon(icons[id]),
     stats: [
-      { label: 'Damage', value: w.pellets > 1 ? `${w.pellets} × ${w.damage}` : String(damage), pct: pct(damage, MAX.damage) },
+      { label: 'Damage', value: damageText, pct: pct(damage, MAX.damage) },
       { label: 'Fire rate', value: `${w.rate}/s`, pct: pct(w.rate, MAX.rate) },
       { label: 'Range', value: `${w.range} px`, pct: pct(w.range, MAX.range) },
       { label: 'Magazine', value: String(w.mag), pct: pct(w.mag, MAX.mag) },
@@ -62,7 +68,8 @@ const close: Gear[] = [
       { label: 'Reach', value: `${knife.range} px`, pct: pct(knife.range, MAX.range) },
     ],
   },
-  ...(await Promise.all(GRENADES.map(async (g, i) => ({
+  // Only the grenades a player can carry; the rocket launcher's shots also fly as grenades.
+  ...(await Promise.all(GRENADES.filter((g) => isCarriedNade(g.id)).map(async (g, i) => ({
     name: g.name, role: 'Grenade', text: grenadeText[i], icon: await icon(grenadeIcons[i]),
     stats: [
       { label: 'Damage', value: g.maxDamage ? `up to ${g.maxDamage}` : 'none', pct: pct(g.maxDamage, MAX.damage) },
@@ -75,8 +82,8 @@ const close: Gear[] = [
 <section id="arsenal" class="section arsenal-section" aria-labelledby="arsenal-title">
   <div class="wrap">
     <div class="section-head" data-reveal>
-      <h2 id="arsenal-title" class="h2">Ten tools. <em>Zero <span class="nowrap">pay-to-win.</span></em></h2>
-      <p class="lead">Everyone draws from the same kit. Pick a primary and a grenade type before each life, and grab the railgun when it drops.</p>
+      <h2 id="arsenal-title" class="h2">Eleven tools. <em>Zero <span class="nowrap">pay-to-win.</span></em></h2>
+      <p class="lead">Everyone draws from the same kit. Pick a primary and a grenade type before each life, and race for the airdrop: a railgun or a rocket launcher.</p>
     </div>
     <div data-reveal>
       <ArsenalPicker client:visible groups={[{ label: 'Guns', items: guns }, { label: 'Close and thrown', items: close }]} />

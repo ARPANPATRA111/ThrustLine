@@ -8,6 +8,7 @@ import s4 from '../assets/game/sticker-4.png';
 import s5 from '../assets/game/sticker-5.png';
 import s6 from '../assets/game/sticker-6.png';
 import s7 from '../assets/game/sticker-7.png';
+import { PLACEMENT_ROUNDS, TIERS } from '../../../server/src/shared/rating';
 
 const stickers = [
   { src: s0, name: 'BHAI' }, { src: s1, name: 'OYE' }, { src: s2, name: 'JHAKAAS' }, { src: s3, name: 'BINDAAS' },
@@ -20,6 +21,8 @@ const stickers = [
     <div class="copy" data-reveal>
       <h2 id="progress-title" class="h2">Level up. <em>Talk trash.</em></h2>
       <p class="lead">Rounds pay XP, levels unlock stickers and trails, and a monthly board crowns the top 20.</p>
+      <p class="rank">Play other people and an Elo rating places you after {PLACEMENT_ROUNDS} rounds, on a top-20 ladder. Each month is a ranked season, and your best rank earns a medal to wear. Fill your locker with hats, glasses, suits and boots won by level, wins, kills and rank.</p>
+      <ul class="tiers" aria-label="Ranks">{TIERS.map((t) => <li style={`--c:${t.color}`}>{t.name}</li>)}</ul>
     </div>
     <div class="marquee" data-reveal="2" aria-label="The eight sticker emotes">
       <div class="track">
@@ -38,6 +41,12 @@ const stickers = [
 
 <style>
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 56px; align-items: center; }
+  .rank { margin-top: 18px; color: var(--soft); }
+  .tiers { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .tiers li {
+    padding: 6px 10px; border-radius: 8px; border: 1px solid var(--c); color: var(--c);
+    font: 700 12px/1 var(--ui); letter-spacing: 0.14em; text-transform: uppercase;
+  }
   .marquee {
     display: grid; gap: 18px; padding: 10px 0; min-width: 0; overflow: hidden;
     mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
