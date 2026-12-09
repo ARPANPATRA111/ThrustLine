@@ -111,11 +111,13 @@ The same answers are public at `https://thrustline.pages.dev/data-safety/`; keep
 | --- | --- | --- | --- |
 | Personal info → Name (the callsign) | Yes | App functionality | No: a random callsign is given if the player picks none |
 | Device or other IDs (the random player ID) | Yes | App functionality | Yes |
-| App activity → Other actions (XP, kills, wins, season points) | Yes | App functionality | Yes |
+| App activity → Other actions (XP, kills, wins, season points, ranked rating and medals, rated rounds left early, chosen wearables) | Yes | App functionality | Yes |
+| App activity → Other actions (fair-play records: suspicion score, suspensions) | Yes | Fraud prevention, security and compliance | Yes |
 | App info and performance → Other (connection ping) | Yes | App functionality | Yes |
 
-None of this data is used for advertising, analytics or personalisation. Hosting by Vercel and
-SpacetimeDB Maincloud counts as a service provider, not sharing.
+None of this data is used for advertising, analytics or personalisation. Hosting by Oracle Cloud (the home
+server in Hyderabad), SpacetimeDB Maincloud (US East matches), Vercel and Cloudflare counts as a service
+provider, not sharing.
 
 **Advertising ID:** No. The app does not use it and does not declare the permission.
 
