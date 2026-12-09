@@ -7,7 +7,7 @@ import { ISSUES_URL } from '../config';
   title="Privacy Policy · THRUSTLINE"
   heading="Privacy policy"
   description="What THRUSTLINE stores, why, who handles it and how to delete it. No accounts, no ads, no analytics, no tracking."
-  updated="30 November 2026"
+  updated="9 December 2026"
 >
   <p>
     THRUSTLINE is a free, open-source multiplayer game. There are no accounts, no ads, no analytics and no
@@ -19,11 +19,14 @@ import { ISSUES_URL } from '../config';
     <li><strong>A random player ID.</strong> Created the first time you play, so the server can tell players apart. It is not linked to your name, email address, phone number or Google account.</li>
     <li><strong>Your callsign.</strong> The name you choose, or a random one. Other players see it in matches and on the season board.</li>
     <li><strong>Your progress.</strong> XP and level, kills, deaths, wins, rounds played, best kills in a round, season points and when you last played. Other players can see this.</li>
-    <li><strong>Match data.</strong> Your position, health, score, team and connection ping while you are in a room. It is deleted when you leave the room.</li>
+    <li><strong>Your ranked record.</strong> Your rating, how many rated rounds you have played, your highest rating, how many rated rounds you left early, and a medal for each ranked season you finish. Other players can see your rank and medals, and the top 20 ratings are shown on the ladder.</li>
+    <li><strong>Your locker.</strong> The hats, glasses, suits, boots and medal you choose to wear. Other players see them in matches.</li>
+    <li><strong>Match data.</strong> Your position, health, score, team and connection ping while you are in a room. It is deleted when you leave the room. Quick Play rooms, and rooms their host makes public, appear in the room browser with the host's callsign, the map, the mode and how many players are in them.</li>
     <li><strong>A transfer key.</strong> A random secret that lets your progress move with you if the game changes servers. Only the server and your device know it.</li>
     <li><strong>A progress code, if you make one.</strong> A secret code that lets another of your devices play with the same progress. Only the server and the device that made it know it, until you type it somewhere else.</li>
     <li><strong>Daily challenge progress and your friends list.</strong> Which of today's challenges you have finished, and the callsigns you added as friends.</li>
-    <li><strong>Reports.</strong> If you report a player, the server keeps who reported whom, the reason and the room code, so moderators can review it. Reports and the server's own checks for impossible moves can lead to a temporary suspension.</li>
+    <li><strong>Reports.</strong> If you report a player, the server keeps who reported whom, the reason and the room code, so moderators can review it.</li>
+    <li><strong>Fair-play records.</strong> A suspicion score for each player, raised by moves and shots the server has to refuse and by reports from other players, which fades over time. A player who keeps sending impossible input is suspended for 15 minutes, then an hour, a day and a week; the server keeps each suspension with its end time and reason.</li>
     <li><strong>Crash reports.</strong> When something goes wrong in the game, your browser sends a short error message, where in the game it happened and your browser's user agent (its name and version). They contain nothing you typed and are kept only until newer reports replace them.</li>
   </ul>
   <p>The game does not ask for or collect your real name, email address, phone number, contacts, photos, location, microphone audio or payment details. Quick chat sends one of eight fixed lines, never free text.</p>
@@ -49,9 +52,10 @@ import { ISSUES_URL } from '../config';
   </p>
 
   <h2>Who handles the data</h2>
-  <p>Three providers host THRUSTLINE and process data only to deliver it:</p>
+  <p>Four providers host THRUSTLINE and process data only to deliver it:</p>
   <ul>
-    <li><strong>SpacetimeDB Maincloud</strong>, run by Clockwork Labs, hosts the game server and the data listed above.</li>
+    <li><strong>Oracle Cloud</strong> runs the virtual machine in Hyderabad, India, where the game's own SpacetimeDB server keeps every player's profile and the other data listed above, and hosts matches for Asia.</li>
+    <li><strong>SpacetimeDB Maincloud</strong>, run by Clockwork Labs in Virginia, USA, hosts matches for the Americas and Europe. If you play there, it keeps a copy of your callsign, XP, wins, kills, rating and chosen wearables so the match can use them. Your finished rounds wait there until the home server in India collects them, and are then deleted.</li>
     <li><strong>Vercel</strong> hosts the game's website.</li>
     <li><strong>Cloudflare</strong> hosts this website.</li>
   </ul>
@@ -64,7 +68,8 @@ import { ISSUES_URL } from '../config';
   <h2>How long data is kept</h2>
   <ul>
     <li>Match data is deleted as soon as you leave a room.</li>
-    <li>The season board starts fresh every month.</li>
+    <li>The season board starts fresh every month. At the start of each ranked season ratings ease halfway back to the starting value; medals stay.</li>
+    <li>A suspension ends at its end time. The suspicion score fades over time.</li>
     <li>Your profile stays until you ask for it to be deleted, so your level is there when you come back.</li>
     <li>Challenge progress is replaced every day. The newest 1,000 crash reports are kept; older ones are deleted.</li>
   </ul>
@@ -75,8 +80,8 @@ import { ISSUES_URL } from '../config';
     Android app, long-press the THRUSTLINE icon, open <em>Site settings</em> and clear the stored data.
   </p>
   <p>
-    To have your profile removed from the server too, <a href={ISSUES_URL}>open an issue on GitHub</a> with your
-    callsign and level, and it will be deleted.
+    To have your profile removed from the servers too, <a href={ISSUES_URL}>open an issue on GitHub</a> with your
+    callsign and level, and it will be deleted, together with your ranked record and any copy on the US server.
   </p>
 
   <h2>Security</h2>
