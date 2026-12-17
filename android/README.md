@@ -92,7 +92,7 @@ fingerprint of every key that signs the app the user installs:
   "relation": ["delegate_permission/common.handle_all_urls"],
   "target": {
     "namespace": "android_app",
-    "package_name": "io.github.arpanpatra111.thrustline",
+    "package_name": "com.arpanpatra.thrustline",
     "sha256_cert_fingerprints": ["<APP SIGNING SHA-256>", "<UPLOAD SHA-256>"]
   }
 }]

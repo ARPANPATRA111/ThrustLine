@@ -1,4 +1,4 @@
-package io.github.arpanpatra111.thrustline
+package com.arpanpatra.thrustline
 
 import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
