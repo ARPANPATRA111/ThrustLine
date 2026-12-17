@@ -9,7 +9,7 @@ go. [README.md](README.md) explains how the app works and how to build it;
 | | |
 | --- | --- |
 | What ships | A Trusted Web Activity: a native shell that opens https://thrustline-drab.vercel.app full screen in Chrome |
-| Package name | `io.github.arpanpatra111.thrustline` (permanent after the first upload) |
+| Package name | `com.arpanpatra.thrustline` (permanent after the first upload) |
 | Size | Release APK about 215 KB, App Bundle about 310 KB. Users download about 200 KB |
 | Android | 7.0 (API 24) and newer, targets Android 16 (API 36) |
 | Permissions | Internet, network state. No ads, no advertising ID, no in-app purchases |
@@ -61,7 +61,7 @@ an unregistered app, register it there.
 
 ## Phase 2. Keys and the release build
 
-- [ ] Confirm the package name once more: `io.github.arpanpatra111.thrustline` in
+- [ ] Confirm the package name once more: `com.arpanpatra.thrustline` in
       `app/build.gradle.kts`. It can never change after the first upload.
 - [ ] Create the upload key (store the `.jks` file and its passwords in a password manager and one
       offline backup; never commit it):
@@ -264,7 +264,7 @@ testers and apply again.
 - [ ] When it is live:
   - [ ] set `PLAY_LIVE = true` in `site/src/config.ts` and deploy the website (`npm run deploy` in
         `site/`), so the download page links to Play
-  - [ ] share the Play link: `https://play.google.com/store/apps/details?id=io.github.arpanpatra111.thrustline`
+  - [ ] share the Play link: `https://play.google.com/store/apps/details?id=com.arpanpatra.thrustline`
   - [ ] keep the closed test group: it is a ready-made beta channel for future shell releases
 
 ## After launch

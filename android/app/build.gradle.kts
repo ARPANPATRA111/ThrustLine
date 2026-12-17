@@ -10,11 +10,11 @@ val keystore = Properties().apply {
 }
 
 android {
-    namespace = "io.github.arpanpatra111.thrustline"
+    namespace = "com.arpanpatra.thrustline"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.github.arpanpatra111.thrustline"
+        applicationId = "com.arpanpatra.thrustline"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
