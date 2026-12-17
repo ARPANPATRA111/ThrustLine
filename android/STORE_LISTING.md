@@ -13,13 +13,13 @@ THRUSTLINE: Jetpack Shooter
 **Short description** (80 max)
 
 ```text
-Fly, fight and capture the flag in 8-player jetpack battles with your friends.
+Fly, fight and capture the flag in 12-player jetpack battles with your friends.
 ```
 
 **Full description** (4000 max)
 
 ```text
-Strap on a jetpack and fight over abandoned sky refineries above an acid sea. THRUSTLINE is a fast side-view shooter for up to 8 players, made to run well on budget phones too.
+Strap on a jetpack and fight over abandoned sky refineries above an acid sea. THRUSTLINE is a fast side-view shooter for up to 12 players, made to run well on budget phones too.
 
 JUMP IN SECONDS
 • Quick Play drops you into a live match straight away. CPU players fill empty seats, so there is always a fight.
@@ -30,11 +30,11 @@ FLY AND FIGHT
 • Analog jetpack: tap to hop, hold to fly, ease off to hover and drift.
 • A pistol plus your pick of AR, SMG, shotgun or sniper, a knife, and frag, impact or EMP grenades.
 • Shotgun recoil and grenade blasts throw you across the map. Chain them to move fast.
-• Railgun airdrops, shields, health, ammo and grenade crates.
+• Railgun and rocket launcher airdrops, shields, health, ammo and grenade crates.
 • Get three kills in a row and you become a glowing gold bounty.
 
 MODES AND MAPS
-• Free-for-all, or Red vs Blue teams from 1v1 to 4v4.
+• Free-for-all, Red vs Blue teams up to 6v6, and 1v1 duels.
 • Deathmatch, King of the Hill and Capture the Flag.
 • Four loadouts: Arms, Blades (knives only), Boom (grenades only) and Snipers.
 • Five maps: RIG-7, HELIOS-9, KILN-3, SKYREACH and CRYO-12.
@@ -45,7 +45,7 @@ PLAY YOUR WAY
 • Twin-stick touch controls built for landscape.
 • Gamepad support, and keyboard and mouse on Chromebooks.
 • Remappable controls, a colour-blind palette, and camera shake and particle sliders.
-• Level up to unlock sticker emotes, and climb the monthly season board.
+• Level up to unlock sticker emotes and wearables, play ranked for a rating and season medals, and climb the monthly season board.
 
 LIGHT ON YOUR PHONE
 • The app is under 1 MB.
@@ -67,7 +67,7 @@ THRUSTLINE needs an internet connection.
 **Contact details**
 
 - Website: `https://thrustline.pages.dev`
-- Email: required by Google and shown publicly. Use an address you are happy to publish.
+- Email: `thispc119@gmail.com` (shown publicly; the privacy policy gives the same address)
 
 **Graphics**
 
@@ -79,9 +79,11 @@ THRUSTLINE needs an internet connection.
 
 ## App content
 
-**Privacy policy:** `https://thrustline.pages.dev/privacy/`
+**Privacy policy:** `https://arpan111.vercel.app/thrustline/privacy`
 
-The same answers are public at `https://thrustline.pages.dev/data-safety/`; keep both pages in step with this file.
+The same answers are public at `https://arpan111.vercel.app/thrustline/data-safety`. Both pages are
+word-for-word copies of `https://thrustline.pages.dev/privacy/` and `/data-safety/`; keep all four in step
+with this file.
 
 **Ads:** No, the app contains no ads.
 
@@ -105,7 +107,7 @@ The same answers are public at `https://thrustline.pages.dev/data-safety/`; keep
 | Does the app collect or share user data? | Yes, it collects data. Nothing is shared. |
 | Is all data encrypted in transit? | Yes (HTTPS and secure WebSockets) |
 | Account creation | The app does not let users create an account |
-| Can users ask for their data to be deleted? | Yes, as described in the privacy policy |
+| Can users ask for their data to be deleted? | Yes, by email to `thispc119@gmail.com`, no account needed |
 
 | Data type | Collected | Why | Required |
 | --- | --- | --- | --- |
@@ -114,6 +116,10 @@ The same answers are public at `https://thrustline.pages.dev/data-safety/`; keep
 | App activity → Other actions (XP, kills, wins, season points, ranked rating and medals, rated rounds left early, chosen wearables) | Yes | App functionality | Yes |
 | App activity → Other actions (fair-play records: suspicion score, suspensions) | Yes | Fraud prevention, security and compliance | Yes |
 | App info and performance → Other (connection ping) | Yes | App functionality | Yes |
+| App info and performance → Crash logs (short error message, place in the game, browser version) | Yes | App functionality | Yes |
+| App activity → Other user-generated content (friends list, reports sent about other players) | Yes | App functionality | No |
+
+For every row: shared **no**, processed ephemerally **no**.
 
 None of this data is used for advertising, analytics or personalisation. Hosting by Oracle Cloud (the home
 server in Hyderabad), SpacetimeDB Maincloud (US East matches), Vercel and Cloudflare counts as a service

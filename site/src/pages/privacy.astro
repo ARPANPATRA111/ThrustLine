@@ -1,17 +1,19 @@
 ---
 import Doc from '../layouts/Doc.astro';
-import { ISSUES_URL } from '../config';
+import { ISSUES_URL, CONTACT_EMAIL } from '../config';
 ---
 
 <Doc
   title="Privacy Policy · THRUSTLINE"
   heading="Privacy policy"
   description="What THRUSTLINE stores, why, who handles it and how to delete it. No accounts, no ads, no analytics, no tracking."
-  updated="9 December 2026"
+  updated="17 December 2026"
 >
   <p>
-    THRUSTLINE is a free, open-source multiplayer game. There are no accounts, no ads, no analytics and no
-    tracking. This page lists everything the game keeps, why it keeps it and how to remove it.
+    THRUSTLINE is a free, open-source multiplayer game made by Arpan Patra, an independent developer, who is
+    responsible for the data described here. There are no accounts, no ads, no analytics and no tracking. This
+    page covers the game in a browser and the Android app on Google Play, and lists everything the game keeps,
+    why it keeps it and how to remove it.
   </p>
 
   <h2>What the game stores</h2>
@@ -65,6 +67,13 @@ import { ISSUES_URL } from '../config';
     nothing is shared with anyone for advertising or any other purpose.
   </p>
 
+  <h2>Where the data is stored</h2>
+  <p>
+    Player profiles are stored in India. If you play on the US East server, a copy of the items listed above for
+    Maincloud is kept in the USA while you play there. Both are protected the same way, as described under
+    Security.
+  </p>
+
   <h2>How long data is kept</h2>
   <ul>
     <li>Match data is deleted as soon as you leave a room.</li>
@@ -80,8 +89,21 @@ import { ISSUES_URL } from '../config';
     Android app, long-press the THRUSTLINE icon, open <em>Site settings</em> and clear the stored data.
   </p>
   <p>
-    To have your profile removed from the servers too, <a href={ISSUES_URL}>open an issue on GitHub</a> with your
-    callsign and level, and it will be deleted, together with your ranked record and any copy on the US server.
+    To have your profile removed from the servers too, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
+    with the subject <em>THRUSTLINE data deletion</em>, your callsign and your level. No account or sign-in is
+    needed. Your profile, ranked record, friends list, progress code and any copy on the US server are deleted
+    within 30 days, and you get a reply when it is done. You can also <a href={ISSUES_URL}>open an issue on
+    GitHub</a>, but issues are public. Reports you sent about other players are kept without your name, and
+    fair-play records are kept until any suspension ends.
+  </p>
+
+  <h2>Your rights</h2>
+  <p>
+    You can ask for a copy of the data the server holds about you, ask for it to be corrected or deleted, and
+    withdraw from the game at any time by clearing its data. Write to the address above; requests are answered
+    within 30 days. Because there are no accounts, include your callsign and level so the right profile can be
+    found. If you are not satisfied with the answer, you can complain to the data protection authority where
+    you live.
   </p>
 
   <h2>Security</h2>
@@ -100,5 +122,8 @@ import { ISSUES_URL } from '../config';
   </p>
 
   <h2>Contact</h2>
-  <p>Questions about privacy are welcome on <a href={ISSUES_URL}>GitHub</a>.</p>
+  <p>
+    Arpan Patra, developer of THRUSTLINE. Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> for any
+    privacy question or request. Questions are also welcome on <a href={ISSUES_URL}>GitHub</a>.
+  </p>
 </Doc>
