@@ -71,11 +71,13 @@ THRUSTLINE needs an internet connection.
 
 **Graphics**
 
-| Asset | Size | Notes |
-| --- | --- | --- |
-| App icon | 512 × 512 PNG | Square, no rounded corners: Play adds them. The icon is `client/public/icon.svg`. |
-| Feature graphic | 1024 × 500 PNG or JPG | Shown above the screenshots. Keep text away from the edges. |
-| Phone screenshots | 2 to 8, landscape 16:9 | At least 1920 × 1080 for the best placement. Real matches, not mock-ups. |
+All files are in `promo/play-store/final/` on the maintainer's machine. Play Console does not accept SVG.
+
+| Asset | File | Format | Notes |
+| --- | --- | --- | --- |
+| App icon | `app-icon-512.png` | 512 × 512, 32-bit PNG, sRGB, under 1 MB | PNG only: Play does not accept JPG or SVG for the icon. Full square with no rounded corners or shadow; Play adds them. Same design as the launcher icon. |
+| Feature graphic | `feature-graphic-1024x500.png` | 1024 × 500 PNG or JPG, no transparency | Shown above the screenshots. Text is clear of the edges. |
+| Phone screenshots | `01-king-of-the-hill.png` to `07-home.png` | 1920 × 1080 PNG or JPG, no transparency | Real matches, filmed at phone size with the touch controls. Upload in number order. |
 
 ## App content
 

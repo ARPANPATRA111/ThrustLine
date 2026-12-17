@@ -201,8 +201,8 @@ Google doesn't count as sharing.
 **Grow users → Store presence → Main store listing**, text from STORE_LISTING.md:
 
 - [ ] App name, short description (80 characters) and full description (4,000 characters).
-- [ ] App icon, 512 × 512 PNG: export from `client/public/icon.svg` with square corners (Play
-      rounds them).
+- [ ] App icon: `app-icon-512.png` (512 × 512, 32-bit PNG). Play accepts only PNG for the icon,
+      not JPG or SVG, and rounds the corners itself.
 - [ ] Feature graphic: `feature-graphic-1024x500.png`.
 - [ ] Video: the YouTube trailer from Phase 1.
 - [ ] Phone screenshots, in this order: `01-king-of-the-hill`, `02-grenades`, `03-frenzy`,
