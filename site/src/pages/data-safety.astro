@@ -1,12 +1,12 @@
 ---
 import Doc from '../layouts/Doc.astro';
-import { ISSUES_URL } from '../config';
+import { ISSUES_URL, CONTACT_EMAIL } from '../config';
 
 const summary = [
   { title: 'No data shared', text: 'Nothing goes to other companies for ads, analytics or anything else.' },
   { title: 'Encrypted in transit', text: 'Every connection uses HTTPS or secure WebSockets.' },
   { title: 'No account needed', text: 'Play without signing up. No email, phone or Google sign-in.' },
-  { title: 'Deletion on request', text: 'Ask on GitHub and your profile is removed from the server.' },
+  { title: 'Deletion on request', text: 'Email the developer and your profile is removed from the server within 30 days.' },
 ];
 
 const rows = [
@@ -24,7 +24,7 @@ const rows = [
   title="Data Safety · THRUSTLINE"
   heading="Data safety"
   description="The data THRUSTLINE collects, why, whether it is shared, how it is protected and how to delete it, as declared on Google Play."
-  updated="9 December 2026"
+  updated="17 December 2026"
 >
   <p>
     This page matches the Data safety section of THRUSTLINE on Google Play. The
@@ -75,8 +75,9 @@ const rows = [
   <h2>Deleting your data</h2>
   <p>
     Clear the game site's data in your browser, or in the Android app long-press the icon, open
-    <em>Site settings</em> and clear the stored data. To remove your profile from the server as well,
-    <a href={ISSUES_URL}>open an issue on GitHub</a> with your callsign and level.
+    <em>Site settings</em> and clear the stored data. To remove your profile from the server as well, email
+    <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with your callsign and level. No account is needed,
+    and it is deleted within 30 days. You can also <a href={ISSUES_URL}>open an issue on GitHub</a>.
   </p>
 
   <h2>Android app permissions</h2>

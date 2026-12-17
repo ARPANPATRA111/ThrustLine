@@ -8,7 +8,7 @@ phone's Chrome. The game itself is the website, so:
 - **It runs wherever Chrome runs.** Chrome updates itself through Google Play, so the app gets the
   same rendering engine, WebGL and audio as the browser. If a phone has no Chrome, the app falls
   back to Android's built-in WebView.
-- **The app is tiny.** The release APK is about 225 KB and needs Android 7.0 or newer.
+- **The app is tiny.** The release APK is about 215 KB and needs Android 7.0 or newer.
 - **Progress is shared with Chrome.** The app uses Chrome's storage for the site, so a player's
   level, settings and transfer key are the same in the app and in the browser.
 - **Invite links open in the app.** `https://thrustline-drab.vercel.app/?room=ABCD` links shared in
@@ -28,6 +28,7 @@ app/src/main/AndroidManifest.xml          site URL, display settings, invite-lin
 app/src/main/kotlin/.../LauncherActivity.kt  landscape, full screen, offline check
 app/src/main/res/                         icon, splash logo, colours, offline screen
 STORE_LISTING.md                          Play Store text and Play Console answers
+PLAY_STORE_ROADMAP.md                     every step to Google Play and after
 ```
 
 ## Build
@@ -120,51 +121,5 @@ force since 31 August 2026; expect to raise `targetSdk` and `compileSdk` each Au
 
 ## Roadmap to Google Play
 
-Personal developer accounts created after 13 November 2023 must run a closed test with at least
-12 testers, opted in for 14 days in a row, before they can publish to production.
-
-### 1. Accounts and keys
-
-- [ ] Create a Google Play developer account (one-time fee) and finish identity verification.
-- [ ] Choose the package name for good. It is `io.github.arpanpatra111.thrustline` in
-      `app/build.gradle.kts` and cannot change after the first upload.
-- [ ] Create the upload key and `keystore.properties`, then run `./gradlew bundleRelease`.
-
-### 2. Play Console
-
-- [ ] Check the privacy policy and data safety pages are live on https://thrustline.pages.dev.
-- [ ] Create the app: name THRUSTLINE, game, free.
-- [ ] Fill in App content (privacy policy, ads, content rating, target audience, data safety)
-      from [STORE_LISTING.md](STORE_LISTING.md).
-- [ ] Fill in the store listing: text from STORE_LISTING.md, a 512 × 512 icon, a 1024 × 500 feature
-      graphic and at least two landscape phone screenshots.
-
-### 3. Internal testing
-
-- [ ] Upload the bundle to the internal testing track and install it from the opt-in link.
-- [ ] Copy the app signing key's SHA-256 into `client/public/.well-known/assetlinks.json` with the
-      upload key's, and deploy the website again.
-- [ ] Reinstall from Play and check: no URL bar, landscape, full screen, invite links open the
-      app, the offline screen appears in airplane mode.
-
-### 4. Closed testing
-
-- [ ] Create a closed testing track, add at least 12 testers (an email list or a Google Group),
-      and roll out the internal build.
-- [ ] Share the opt-in link. Every tester must stay opted in for 14 consecutive days.
-- [ ] Merge this branch into `main`.
-- [ ] Fix what testers report. Web fixes ship with `npm run deploy`; shell fixes need a new
-      `versionCode`.
-
-### 5. Production
-
-- [ ] After 14 days, apply for production access in the Dashboard and answer the questions about
-      the test. Review usually takes about a week.
-- [ ] Release to production with a staged rollout (for example 20 %, then 100 %).
-- [ ] Watch Android vitals and the pre-launch report, and reply to reviews.
-
-### Later
-
-- Raise `targetSdk` before each August deadline.
-- Add tablet screenshots and a short gameplay video to the listing.
-- A real Android phone on a low-end chip is the best test bed for the quality settings.
+The full step-by-step plan, from developer account to production and upkeep after launch, is in
+[PLAY_STORE_ROADMAP.md](PLAY_STORE_ROADMAP.md).
