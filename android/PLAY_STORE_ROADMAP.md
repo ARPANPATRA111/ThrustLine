@@ -271,7 +271,9 @@ Personal accounts created after 13 November 2023 must run this test before publi
       from the game's community. They need an Android phone and a Google account.
 - [ ] Make a Google Group (for example `thrustline-testers@googlegroups.com`) and add them.
 - [ ] **Testing → Closed testing → Create track**. Testers: the group. Countries: the same as
-      launch. Promote the internal release into it.
+      launch. Either promote the internal release into it, or upload a new bundle: each upload needs
+      a higher `versionCode` than any before it. `2 (1.0.1)` was built on 18 December 2026 for this
+      track, with the testing release notes.
 - [ ] Send testers the web opt-in link and a short message: join, install from Play, and play a few
       matches every couple of days. Feedback goes to the private feedback box on the listing or by
       email.

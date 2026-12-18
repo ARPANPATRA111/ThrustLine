@@ -136,7 +136,7 @@ provider, not sharing.
 Paste one block into **Release notes** when you create the release. Play Console allows 500
 characters per language; the text between the tags is under 400 in both.
 
-**Internal and closed testing** (release `1 (1.0.0)`)
+**Internal and closed testing** (releases `1 (1.0.0)` and `2 (1.0.1)`)
 
 ```text
 <en-US>
@@ -150,7 +150,7 @@ Join the weekly match nights posted in the tester group. Found a bug or a crash?
 </en-US>
 ```
 
-**Production** (release `1 (1.0.0)`, or the next version if the closed test needed a new build)
+**Production** (the bundle that passed the closed test, currently `2 (1.0.1)`)
 
 ```text
 <en-US>
