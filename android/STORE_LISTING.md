@@ -133,6 +133,36 @@ provider, not sharing.
 
 ## Release notes
 
+Paste one block into **Release notes** when you create the release. Play Console allows 500
+characters per language; the text between the tags is under 400 in both.
+
+**Internal and closed testing** (release `1 (1.0.0)`)
+
 ```text
-First release of THRUSTLINE on Android.
+<en-US>
+Thanks for testing THRUSTLINE!
+• Jetpack battles for up to 12 players
+• Deathmatch, King of the Hill and Capture the Flag
+• Free-for-all, teams up to 6v6 and 1v1 duels
+• Five maps and four loadouts
+• Invite links drop friends straight into your room
+Join the weekly match nights posted in the tester group. Found a bug or a crash? Email thispc119@gmail.com with your phone model.
+</en-US>
 ```
+
+**Production** (release `1 (1.0.0)`, or the next version if the closed test needed a new build)
+
+```text
+<en-US>
+THRUSTLINE is on Google Play!
+• Fly and fight in jetpack battles for up to 12 players
+• Deathmatch, King of the Hill and Capture the Flag
+• Free-for-all, teams up to 6v6 and 1v1 duels
+• Five maps, four loadouts, ranked play and season medals
+• No account, no ads and no in-app purchases
+New maps, modes and fixes arrive without an app update.
+</en-US>
+```
+
+Later updates only need new notes when something inside `android/` changes. Game updates go live on
+the website and need no Play release.
