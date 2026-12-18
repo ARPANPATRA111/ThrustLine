@@ -20,7 +20,7 @@ built; [STORE_LISTING.md](STORE_LISTING.md) holds every word and answer Play Con
 | Servers | Home server on Oracle Cloud (India), match server on SpacetimeDB Maincloud (US East) |
 | Cost | US$25 once, for the developer account. Hosting stays on free tiers |
 
-## Where things stand (17 December 2026)
+## Where things stand (18 December 2026)
 
 Done:
 
@@ -31,8 +31,9 @@ Done:
 - [x] Feature graphic (1024 × 500) and seven landscape phone screenshots (1920 × 1080), in
       `promo/play-store/final/` on the maintainer's machine
 - [x] Home screen fits small tablets and short phones
+- [x] Upload key and signed release bundle (Phase 3), with release notes in STORE_LISTING.md
 
-To do, in order: Phase 1 (game readiness) through Phase 10 (launch).
+To do, in order: Phase 1 (game readiness) through Phase 10 (launch), skipping Phase 3.
 
 ## Timeline
 
@@ -106,25 +107,35 @@ callsigns.
 
 ## Phase 3. Upload key and release bundle
 
-- [ ] Create the upload key once. Keep the `.jks` file and its passwords in a password manager and
+Done on 18 December 2026. The key is `C:/Users/Arpan/thrustline-upload.jks` (alias `upload`, one
+password for the store and the key, in `android/keystore.properties`). Copy that password into a
+password manager and keep a second copy of the `.jks` file offline; both stay out of git.
+
+Upload key SHA-256:
+
+    05:4C:89:3C:92:E4:0B:14:6C:0A:45:FF:2C:F2:24:B8:DD:BB:A3:31:D7:AE:C2:C9:69:73:5F:BC:99:54:92:A6
+
+The steps, for reference or for a new machine:
+
+- [x] Create the upload key once. Keep the `.jks` file and its passwords in a password manager and
       one offline backup. Never commit them.
 
       keytool -genkeypair -v -keystore C:/Users/Arpan/thrustline-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
 
-- [ ] Create `android/keystore.properties` (ignored by git):
+- [x] Create `android/keystore.properties` (ignored by git):
 
       storeFile=C:/Users/Arpan/thrustline-upload.jks
       storePassword=...
       keyAlias=upload
       keyPassword=...
 
-- [ ] Build the signed bundle from `android/`:
+- [x] Build the signed bundle from `android/`:
 
       ./gradlew clean bundleRelease
 
       Output: app/build/outputs/bundle/release/app-release.aab
 
-- [ ] Note the upload key's SHA-256 for Phase 6:
+- [x] Note the upload key's SHA-256 for Phase 6:
 
       keytool -list -v -keystore C:/Users/Arpan/thrustline-upload.jks -alias upload
 
@@ -227,7 +238,8 @@ mouse:
 ## Phase 6. Internal testing and asset links
 
 - [ ] **Test and release → Testing → Internal testing → Create new release**. Upload
-      `app-release.aab`. Release name `1 (1.0.0)`, release notes from STORE_LISTING.md.
+      `app-release.aab`. Release name `1 (1.0.0)`, release notes from STORE_LISTING.md → Release
+      notes (the testing block).
 - [ ] Add yourself as a tester, open the opt-in link on your phone and install from Play.
 - [ ] **Test and release → App integrity → App signing**: copy the **app signing key** SHA-256.
 - [ ] Put both fingerprints (app signing first, upload key second) in
@@ -309,7 +321,8 @@ Skip both to launch straight away.
 
 ## Phase 10. Launch
 
-- [ ] **Production → Create new release → Add from library**: pick the tested bundle.
+- [ ] **Production → Create new release → Add from library**: pick the tested bundle. Release notes:
+      the production block in STORE_LISTING.md → Release notes.
 - [ ] Countries: start with India (closest to the home server, lowest ping), then add the rest of
       the world a few days later. The US East server covers the Americas and Europe.
 - [ ] Staged rollout: start at 20 %. Watch Android vitals (Google's bad-behaviour thresholds are a
