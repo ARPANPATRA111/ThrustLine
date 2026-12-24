@@ -1,6 +1,6 @@
 // Weapon table shared by client (feel, prediction) and server (authoritative damage).
 import { EMP_BLAST_RADIUS, EMP_COOLDOWN, EMP_FUSE_MS, GRENADE_BLAST_RADIUS, GRENADE_COOLDOWN_ARMS, GRENADE_COOLDOWN_BOOM, GRENADE_FUSE_MS, GRENADE_MAX_DAMAGE, GRENADE_ZEROG_DRAG, IMPACT_BLAST_RADIUS, IMPACT_COOLDOWN, IMPACT_FUSE_MS, MODE_ARMS, MODE_BLADES, MODE_BOOM, MODE_SNIPERS, RAIL_SHOTS, ROCKET_MAX_MS, ROCKET_RADIUS, ROCKET_SPLASH_MAX } from './config';
-import { PICKUP_DROP, PICKUP_SHIELD } from './map';
+import { PICKUP_AMMO, PICKUP_DROP, PICKUP_GRENADE, PICKUP_SHIELD } from './map';
 
 export const W_PISTOL = 0;
 export const W_AR = 1;
@@ -161,7 +161,8 @@ export function defaultWeapon(mode: number, primary: number): number {
 }
 
 /** Which pickup kinds (0 health, 1 ammo, 2 grenade, 3 shield, 4 airdrop) are active in a mode. */
-export function pickupActive(mode: number, kind: number): boolean {
+export function pickupActive(mode: number, kind: number, freeAmmo = false): boolean {
+  if (freeAmmo && (kind === PICKUP_AMMO || kind === PICKUP_GRENADE)) return false; // nothing to refill
   if (kind === PICKUP_SHIELD) return true;
   if (kind === PICKUP_DROP) return mode === MODE_ARMS || mode === MODE_SNIPERS;
   if (mode === MODE_ARMS) return true;
