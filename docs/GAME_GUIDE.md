@@ -72,7 +72,7 @@ settings, rotate-your-phone prompt.
 | Jetpack | W / Space (tap = hop, hold = fly) | Left stick up, analog: gentle push hovers, further climbs |
 | Drop through a platform | S | Left stick pulled firmly straight down |
 | Aim / fire | Mouse / left click | Right stick direction / push past ~55 % |
-| Knife, grenade, swap, reload | R or right click, G, F, T | Buttons on an arc around the right stick |
+| Knife, grenade, swap, reload | T or right click, G, F, R | Buttons on an arc around the right stick |
 | Emote | Q, or the button beside the leaderboard; 1 to 4 send a favourite sticker | Button beside the leaderboard |
 | Scoreboard / menu / stats | Tab / Esc / F3 | Tap mini leaderboard / ≡ button / Settings |
 

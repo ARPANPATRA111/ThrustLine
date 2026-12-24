@@ -38,7 +38,7 @@ You respawn 5 seconds after dying, with 1.5 s of spawn protection. Health does n
 | Jetpack (tap to hop, hold to fly) | W or Space | Push the left stick up; a gentle push hovers |
 | Drop through a platform | S | Pull the left stick down |
 | Aim and fire | Mouse, left click or E | Right stick, pushed past halfway |
-| Knife · grenade · swap · reload | Right click or R · G · F · T | Buttons around the right stick |
+| Knife · grenade · swap · reload | Right click or T · G · F · R | Buttons around the right stick |
 | Sticker · quick chat | Q or 1–4 · C | Hold the sticker or chat button and slide |
 | Scoreboard · menu | Hold Tab · Esc | Tap the mini leaderboard · ≡ |
 
