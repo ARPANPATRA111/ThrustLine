@@ -77,3 +77,32 @@ for (const [how, code] of [['drops', 1011], ['is closed for good', 1008]] as con
     expect(Math.abs(row.x - x)).toBeGreaterThan(20);
   });
 }
+
+test('someone watching a match returns to it after losing the connection for good', async ({ browser }) => {
+  const host = await newPage(browser, 'Watched');
+  await host.goto('/?dev=1');
+  await enter(host);
+  await host.click('#btn-create');
+  await host.waitForSelector('#scr-lobby:not(.hidden)');
+  await host.click('#seg-round [data-v="300"]');
+  await host.click('#btn-start');
+  const roomCode = (p: Page) => p.evaluate(() => (window as any).__tl.game.room?.code ?? '');
+  const code = await roomCode(host);
+
+  const page = await newPage(browser, 'Watcher');
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/subscribe/, (ws) => {
+    ws.connectToServer();
+    sockets.push(ws);
+  });
+  await page.goto('/?dev=1');
+  await enter(page);
+  await page.fill('#in-code', code);
+  await page.click('#btn-watch');
+  await expect(page.locator('body')).toHaveClass(/spectating/);
+  await sockets[0].close({ code: 1008, reason: 'test' });
+  await expect(page.locator('#ov-reconnect')).toBeVisible();
+  await expect(page.locator('#ov-reconnect')).toBeHidden({ timeout: 30_000 });
+  await expect.poll(() => roomCode(page), { timeout: 20_000 }).toBe(code);
+  await expect(page.locator('body')).toHaveClass(/spectating/);
+});

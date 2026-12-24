@@ -1,6 +1,7 @@
 // Every sound is synthesised at load with OfflineAudioContext and kept as an AudioBuffer.
 // Nothing is downloaded. The mixer has master/music/sfx gains, a 16-voice pool that steals
 // the oldest voice, and stereo panning + distance attenuation for world sounds.
+// Where the browser offers no Web Audio (or refuses it) the game simply plays without sound.
 
 type SoundName =
   | 'pistol' | 'ar' | 'smg' | 'rail' | 'rocket' | 'shotgun' | 'sniper' | 'reload' | 'empty' | 'jet' | 'boom' | 'knife'
@@ -145,17 +146,37 @@ function musicRecipe(bpm: number, bright: boolean): [number, (c: OfflineAudioCon
   }];
 }
 
-export class Audio {
+interface Mixer {
   ctx: AudioContext;
-  private master: GainNode;
-  private music: GainNode;
-  private sfx: GainNode;
+  master: GainNode;
+  music: GainNode;
+  sfx: GainNode;
+  jet: GainNode;
+}
+
+function openMixer(): Mixer | null {
+  try {
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    const [master, music, sfx, jet] = [ctx.createGain(), ctx.createGain(), ctx.createGain(), ctx.createGain()];
+    music.connect(master);
+    sfx.connect(master);
+    master.connect(ctx.destination);
+    jet.gain.value = 0;
+    jet.connect(sfx);
+    return { ctx, master, music, sfx, jet };
+  } catch (e) {
+    console.warn('no sound on this browser', e);
+    return null;
+  }
+}
+
+export class Audio {
+  private mixer = openMixer();
   private buffers = new Map<SoundName, AudioBuffer>();
   private voices: { src: AudioBufferSourceNode; started: number }[] = [];
   private musicSrc: AudioBufferSourceNode | null = null;
   private musicKind: 'music' | 'musicFrenzy' | null = null;
   private jetSrc: AudioBufferSourceNode | null = null;
-  private jetGain: GainNode;
   volumes = { master: 0.8, music: 0.45, sfx: 0.8 };
   /** Listener position (camera centre) for panning; half view width for attenuation. */
   listenerX = 0;
@@ -163,16 +184,6 @@ export class Audio {
   hearing = 900;
 
   constructor() {
-    this.ctx = new AudioContext({ latencyHint: 'interactive' });
-    this.master = this.ctx.createGain();
-    this.music = this.ctx.createGain();
-    this.sfx = this.ctx.createGain();
-    this.music.connect(this.master);
-    this.sfx.connect(this.master);
-    this.master.connect(this.ctx.destination);
-    this.jetGain = this.ctx.createGain();
-    this.jetGain.gain.value = 0;
-    this.jetGain.connect(this.sfx);
     try {
       Object.assign(this.volumes, JSON.parse(localStorage.getItem(VOL_KEY) ?? '{}'));
     } catch { /* ignore bad saved data */ }
@@ -183,6 +194,7 @@ export class Audio {
 
   /** Synthesise every buffer. `progress` receives 0..1. */
   async generate(progress: (f: number) => void): Promise<void> {
+    if (!this.mixer) return progress(1);
     const names = Object.keys(RECIPES) as (keyof typeof RECIPES)[];
     const total = names.length + 2;
     let done = 0;
@@ -201,15 +213,18 @@ export class Audio {
 
   /** Browsers block audio until a user gesture: call from the first tap/key. */
   unlock(): void {
-    if (this.ctx.state !== 'running') void this.ctx.resume();
+    const ctx = this.mixer?.ctx;
+    if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => {});
   }
 
   applyVolumes(): void {
+    if (!this.mixer) return;
+    const { ctx, master, music, sfx } = this.mixer;
     const hidden = document.visibilityState === 'hidden';
-    const t = this.ctx.currentTime;
-    this.master.gain.setTargetAtTime(hidden ? 0 : this.volumes.master, t, 0.02);
-    this.music.gain.setTargetAtTime(this.volumes.music, t, 0.02);
-    this.sfx.gain.setTargetAtTime(this.volumes.sfx, t, 0.02);
+    const t = ctx.currentTime;
+    master.gain.setTargetAtTime(hidden ? 0 : this.volumes.master, t, 0.02);
+    music.gain.setTargetAtTime(this.volumes.music, t, 0.02);
+    sfx.gain.setTargetAtTime(this.volumes.sfx, t, 0.02);
   }
 
   setVolumes(v: Partial<Audio['volumes']>): void {
@@ -224,7 +239,8 @@ export class Audio {
    */
   play(name: SoundName, volume = 1, x?: number, y?: number, rate = 1): void {
     const buf = this.buffers.get(name);
-    if (!buf || this.ctx.state !== 'running') return;
+    if (!buf || !this.mixer || this.mixer.ctx.state !== 'running') return;
+    const { ctx, sfx } = this.mixer;
     let pan = 0;
     let gain = volume;
     if (x !== undefined && y !== undefined) {
@@ -235,53 +251,56 @@ export class Audio {
       pan = Math.max(-1, Math.min(1, dx / this.hearing));
     }
     // Voice pool: steal the oldest voice when 16 are playing.
-    this.voices = this.voices.filter((v) => v.started + (v.src.buffer?.duration ?? 0) / v.src.playbackRate.value > this.ctx.currentTime);
+    this.voices = this.voices.filter((v) => v.started + (v.src.buffer?.duration ?? 0) / v.src.playbackRate.value > ctx.currentTime);
     if (this.voices.length >= MAX_VOICES) {
       const oldest = this.voices.shift()!;
       try { oldest.src.stop(); } catch { /* already stopped */ }
     }
-    const src = this.ctx.createBufferSource();
+    const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = rate;
-    const g = this.ctx.createGain();
+    const g = ctx.createGain();
     g.gain.value = gain;
-    const p = this.ctx.createStereoPanner();
+    const p = ctx.createStereoPanner();
     p.pan.value = pan;
-    src.connect(g).connect(p).connect(this.sfx);
+    src.connect(g).connect(p).connect(sfx);
     src.start();
-    this.voices.push({ src, started: this.ctx.currentTime });
+    this.voices.push({ src, started: ctx.currentTime });
   }
 
   /** Looping jetpack noise; volume follows thrust. */
   setJet(on: boolean): void {
-    if (!this.jetSrc && this.buffers.has('jet') && this.ctx.state === 'running') {
-      this.jetSrc = this.ctx.createBufferSource();
+    if (!this.mixer) return;
+    const { ctx, jet } = this.mixer;
+    if (!this.jetSrc && this.buffers.has('jet') && ctx.state === 'running') {
+      this.jetSrc = ctx.createBufferSource();
       this.jetSrc.buffer = this.buffers.get('jet')!;
       this.jetSrc.loop = true;
-      this.jetSrc.connect(this.jetGain);
+      this.jetSrc.connect(jet);
       this.jetSrc.start();
     }
-    this.jetGain.gain.setTargetAtTime(on ? 0.45 : 0, this.ctx.currentTime, on ? 0.03 : 0.08);
+    jet.gain.setTargetAtTime(on ? 0.45 : 0, ctx.currentTime, on ? 0.03 : 0.08);
   }
 
   /** Start or switch the music loop (normal / Frenzy); null stops it. */
   setMusic(kind: 'music' | 'musicFrenzy' | null): void {
-    if (kind === this.musicKind) return;
+    if (!this.mixer || kind === this.musicKind) return;
+    const { ctx, music } = this.mixer;
     this.musicKind = kind;
     if (this.musicSrc) {
       try { this.musicSrc.stop(); } catch { /* already stopped */ }
       this.musicSrc = null;
     }
-    if (!kind || this.ctx.state !== 'running') {
-      if (this.ctx.state !== 'running') this.musicKind = null;
+    if (!kind || ctx.state !== 'running') {
+      if (ctx.state !== 'running') this.musicKind = null;
       return;
     }
     const buf = this.buffers.get(kind);
     if (!buf) return;
-    this.musicSrc = this.ctx.createBufferSource();
+    this.musicSrc = ctx.createBufferSource();
     this.musicSrc.buffer = buf;
     this.musicSrc.loop = true;
-    this.musicSrc.connect(this.music);
+    this.musicSrc.connect(music);
     this.musicSrc.start();
   }
 }
