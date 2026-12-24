@@ -50,8 +50,8 @@ function part(tex: Texture, ax: number, ay: number): Sprite {
 export class SoldierView {
   root = new Container();
   private body = new Container();
-  private legL: Sprite;
-  private legR: Sprite;
+  private legL: Container;
+  private legR: Container;
   private torso: Sprite;
   private helmet: Sprite;
   private visor: Sprite;
@@ -81,8 +81,10 @@ export class SoldierView {
   private look = -1;
 
   constructor(private tex: Record<string, Texture>, name: string, colorIdx: number) {
-    this.legL = part(tex.leg, 0.5, 0.1);
-    this.legR = part(tex.leg, 0.5, 0.1);
+    this.legL = new Container();
+    this.legR = new Container();
+    this.legL.addChild(part(tex.leg, 0.5, 0.1));
+    this.legR.addChild(part(tex.leg, 0.5, 0.1));
     this.torso = part(tex.torso, 0.5, 0.5);
     this.helmet = part(tex.helmet, 0.5, 0.5);
     this.visor = part(tex.visor, 0.2, 0.5);

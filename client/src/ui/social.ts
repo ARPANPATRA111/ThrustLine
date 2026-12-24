@@ -22,6 +22,9 @@ export interface SocialDeps {
   call(p: Promise<void> | undefined): Promise<boolean>;
   click(): void;
   level(): number;
+  /** A finished challenge is part of what the round paid. */
+  earned(note: string): void;
+  inRoom(): boolean;
   /** The code of the private room this player is in, if any (invites need one). */
   inviteRoom(): string | null;
   join(code: string): Promise<boolean>;
@@ -122,6 +125,7 @@ export class Social {
   }
 
   renderDaily(): void {
+    this.dropOthers();
     const day = dayOf(Date.now());
     const row = this.challenge && this.challenge.day === day ? this.challenge : null;
     $('daily-list').innerHTML = dailyChallenges(day).map((ci, i) => {
@@ -132,11 +136,20 @@ export class Social {
     }).join('');
   }
 
+  /** Linking to another device's progress swaps whose challenges these are. */
+  dropOthers(): void {
+    if (this.challenge && this.challenge.owner.toHexString() !== this.d.net.ownerKey) this.challenge = null;
+  }
+
   onChallenge(c: Challenge, old: Challenge | undefined): void {
+    this.dropOthers();
+    // After a reconnect the row arrives as a new one.
+    const before = old ?? this.challenge;
+    const first = !old && !this.challenge && !this.d.inRoom();
     this.challenge = c;
     const picks = dailyChallenges(c.day);
     c.done.forEach((done, i) => {
-      if (done && !(old && old.day === c.day && old.done[i])) this.d.toast(`Challenge done: ${CHALLENGES[picks[i]].text}. +${CHALLENGES[picks[i]].xp} XP`, 'info');
+      if (done && !first && !(before && before.day === c.day && before.done[i])) this.d.earned(`Challenge done: ${CHALLENGES[picks[i]].text}`);
     });
     this.renderDaily();
   }

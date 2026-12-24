@@ -176,8 +176,10 @@ export class Actor {
     this.grenades = row.grenades;
     this.nade = row.nade;
     this.empUntilMs = Number(row.empUntilMicros) / 1000;
-    // A crate was just opened: the server has already put its weapon in our hands.
-    if (row.alive && row.power > 0 && this.power === 0) this.weapon = row.powerWeapon;
+    // A crate was just opened (it is still full): the server has already put its weapon in our
+    // hands. A row sent before our last shot landed also has some left, and must not bring it back.
+    if (row.alive && this.power === 0 && row.power === WEAPONS[row.powerWeapon].mag) this.weapon = row.powerWeapon;
+    else if (row.power === 0 && isPower(this.weapon)) this.weapon = row.weapon;
     this.power = row.power;
     this.powerWeapon = row.powerWeapon;
     this.reloadUntilMs = Number(row.reloadUntilMicros) / 1000;
@@ -216,7 +218,7 @@ export class Actor {
     if (this.reloadUntilMs > 0 && now >= this.reloadUntilMs) this.finishReloadLocal();
 
     if (input.swap) this.swapWeapon(mode);
-    if (input.reload && !world.rules.infiniteAmmo) this.requestReload();
+    if (input.reload && !world.rules.infiniteAmmo) this.requestReload(now);
 
     const w = this.weapon;
     if (isGun(w)) {
@@ -227,7 +229,7 @@ export class Actor {
         if (left > 0 || (world.rules.infiniteAmmo && !isPower(w))) this.fire(def.id, world, now);
         else if (input.firePressed) {
           this.fx?.empty();
-          if (!world.rules.infiniteAmmo) this.requestReload();
+          if (!world.rules.infiniteAmmo) this.requestReload(now);
         }
       }
     } else if (w === W_KNIFE && input.firePressed) {
@@ -250,14 +252,15 @@ export class Actor {
     this.markActive();
   }
 
-  private requestReload(): void {
+  private requestReload(now: number): void {
     const w = this.weapon;
     if (!isGun(w) || isPower(w) || this.reloading) return;
     const def = WEAPONS[w];
     if (w === W_PISTOL ? this.pistolMag >= def.mag : this.mag >= def.mag || this.reserve <= 0) return;
     this.wantReload = true;
-    // Block firing until the server row tells us when the reload really ends.
-    this.reloadUntilMs = Number.MAX_SAFE_INTEGER;
+    // Block firing until the server row says when the reload really ends. If it sees nothing to
+    // reload, no row comes, so this must run out by itself.
+    this.reloadUntilMs = now + def.reloadSec * 1000 + 1000;
     this.fx?.reload();
     this.markActive();
   }

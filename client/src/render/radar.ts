@@ -23,7 +23,8 @@ export interface RadarEntry {
 /** How long an enemy stays on the minimap after firing, and how long its edge arrow lasts. */
 const REVEAL_MS = 3000;
 const ARROW_MS = 2200;
-const POOL = 16;
+/** Twelve players, both flags and their stands, the zone, a crate and the power-ups. */
+const POOL = 32;
 
 export class Radar {
   root = new Container();

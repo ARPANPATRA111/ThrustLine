@@ -1,38 +1,7 @@
 // Player input from keyboard + mouse and from the touch twin-sticks, merged into one
 // ActorInput per frame. "Pressed" flags are edges: they are true for one simulation step.
 import type { ActorInput } from './actor';
-
-export type Action = 'left' | 'right' | 'jet' | 'down' | 'fire' | 'melee' | 'grenade' | 'swap' | 'reload' | 'emote' | 'chat';
-
-/** The actions a player can rebind, in the order the settings panel lists them. */
-export const ACTIONS: { id: Action; label: string }[] = [
-  { id: 'left', label: 'Move left' },
-  { id: 'right', label: 'Move right' },
-  { id: 'jet', label: 'Jetpack' },
-  { id: 'down', label: 'Drop through' },
-  { id: 'fire', label: 'Fire' },
-  { id: 'melee', label: 'Knife' },
-  { id: 'grenade', label: 'Grenade' },
-  { id: 'swap', label: 'Swap weapon' },
-  { id: 'reload', label: 'Reload' },
-  { id: 'emote', label: 'Emote' },
-  { id: 'chat', label: 'Quick chat' },
-];
-
-export const DEFAULT_KEYS: Record<Action, string> = {
-  left: 'KeyA', right: 'KeyD', jet: 'KeyW', down: 'KeyS', fire: 'KeyE', melee: 'KeyR', grenade: 'KeyG', swap: 'KeyF', reload: 'KeyT', emote: 'KeyQ', chat: 'KeyC',
-};
-
-/** Short text for a key code ("KeyW" -> "W"). */
-export function keyLabel(code: string): string {
-  if (code.startsWith('Key')) return code.slice(3);
-  if (code.startsWith('Digit')) return code.slice(5);
-  const names: Record<string, string> = {
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ShiftLeft: 'Shift', ShiftRight: 'Shift',
-    ControlLeft: 'Ctrl', ControlRight: 'Ctrl', AltLeft: 'Alt', AltRight: 'Alt',
-  };
-  return names[code] ?? code;
-}
+import { DEFAULT_KEYS, type Action } from './keys';
 
 // Standard gamepad layout.
 const PAD_LT = 6, PAD_RT = 7, PAD_LB = 4, PAD_RB = 5, PAD_A = 0, PAD_B = 1, PAD_X = 2, PAD_Y = 3;
@@ -56,7 +25,10 @@ export class Input {
   usingTouch = false;
   enabled = false;
   onScoreboard: (show: boolean) => void = () => {};
-  onMenu: () => void = () => {};
+  /** Escape: close whatever is on top, or pause. */
+  onEscape: () => void = () => {};
+  /** True while Tab belongs to the scoreboard; elsewhere it moves the keyboard focus as usual. */
+  ownsTab: () => boolean = () => false;
   onDebug: () => void = () => {};
   /** Q: open/close the emote picker (also reachable by touch). */
   onEmote: () => void = () => {};
@@ -71,7 +43,11 @@ export class Input {
   constructor() {
     window.addEventListener('keydown', (e) => this.onKey(e, true));
     window.addEventListener('keyup', (e) => this.onKey(e, false));
-    window.addEventListener('blur', () => { this.keys.clear(); this.mouseDown = false; });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouseDown = false;
+      this.onScoreboard(false); // the key-up happens in another window
+    });
     window.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'mouse') {
         this.mouseX = e.clientX;
@@ -100,6 +76,16 @@ export class Input {
     };
   }
 
+  /** Stop waiting for a key: the settings were closed without choosing one. */
+  cancelCapture(): void {
+    this.capture?.('Escape');
+  }
+
+  /** Is this fixed key free, or has the player given it to an action? */
+  private free(code: string): boolean {
+    return !Object.values(this.binds).includes(code);
+  }
+
   private onKey(e: KeyboardEvent, down: boolean): void {
     const k = e.code;
     if (this.capture) {
@@ -109,14 +95,23 @@ export class Input {
       }
       return;
     }
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-    if (k === 'Tab') { e.preventDefault(); if (this.enabled) this.onScoreboard(down); return; }
+    if (k === 'Escape') { if (down && !e.repeat) this.onEscape(); return; }
+    if (k === 'Tab') {
+      if (!down) this.onScoreboard(false);
+      else if (this.ownsTab()) {
+        e.preventDefault();
+        if (!e.repeat) this.onScoreboard(true);
+      }
+      return;
+    }
+    if (!down) this.keys.delete(k); // a key let go during a menu must not stay held
+    const field = e.target;
+    if (field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && !['checkbox', 'range'].includes(field.type))) return;
     if (k === 'F3' && down) { e.preventDefault(); this.onDebug(); return; }
-    if (k === 'Escape' && down) { if (this.enabled) this.onMenu(); return; }
     const b = this.binds;
     if (k === b.emote && down && !e.repeat) { if (this.enabled) this.onEmote(); return; }
     if (k === b.chat && down && !e.repeat) { if (this.enabled) this.onChat(); return; }
-    const digit = /^Digit([1-4])$/.exec(k);
+    const digit = this.free(k) ? /^Digit([1-4])$/.exec(k) : null;
     if (digit && down && !e.repeat) { if (this.enabled) this.onQuickEmote(Number(digit[1]) - 1); return; }
     if (!this.enabled) return;
     if (k === 'Space') e.preventDefault();
@@ -128,7 +123,6 @@ export class Input {
       if (k === b.reload) this.edges.reload = true;
     }
     if (down) this.keys.add(k);
-    else this.keys.delete(k);
   }
 
   /** Touch buttons call this for one-shot actions. */
@@ -143,10 +137,11 @@ export class Input {
   read(out: ActorInput, aimFromMouse: (sx: number, sy: number) => number, currentAim: number): void {
     const k = this.keys;
     const b = this.binds;
-    let moveX = (k.has(b.right) || k.has('ArrowRight') ? 1 : 0) - (k.has(b.left) || k.has('ArrowLeft') ? 1 : 0);
-    let thrust = k.has(b.jet) || k.has('Space') || k.has('ArrowUp');
+    const extra = (code: string) => k.has(code) && this.free(code);
+    let moveX = (k.has(b.right) || extra('ArrowRight') ? 1 : 0) - (k.has(b.left) || extra('ArrowLeft') ? 1 : 0);
+    let thrust = k.has(b.jet) || extra('Space') || extra('ArrowUp');
     let thrustAmount = 1; // keyboard: full power
-    let down = k.has(b.down) || k.has('ArrowDown');
+    let down = k.has(b.down) || extra('ArrowDown');
     let fire = this.mouseDown || k.has(b.fire);
     let firePressed = this.edges.fire;
     let aim = this.usingTouch ? currentAim : aimFromMouse(this.mouseX, this.mouseY);

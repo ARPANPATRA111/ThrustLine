@@ -64,18 +64,8 @@ export class TouchControls {
       if (this.aim?.id === e.pointerId) this.updateAim(e);
     });
     const end = (e: PointerEvent) => {
-      if (this.move?.id === e.pointerId) {
-        this.finish(this.move);
-        this.move = null;
-        const t = this.input.touch;
-        t.moveX = 0;
-        t.thrust = t.down = false;
-      }
-      if (this.aim?.id === e.pointerId) {
-        this.finish(this.aim);
-        this.aim = null;
-        this.input.touch.fire = false;
-      }
+      if (this.move?.id === e.pointerId) this.endMove();
+      if (this.aim?.id === e.pointerId) this.endAim();
     };
     root.addEventListener('pointerup', end);
     root.addEventListener('pointercancel', end);
@@ -92,6 +82,28 @@ export class TouchControls {
         setTimeout(() => b.classList.remove('on'), 130);
       });
     });
+  }
+
+  /** Let go of both sticks: a menu or the results now have the screen. */
+  release(): void {
+    this.endMove();
+    this.endAim();
+  }
+
+  private endMove(): void {
+    if (!this.move) return;
+    this.finish(this.move);
+    this.move = null;
+    const t = this.input.touch;
+    t.moveX = 0;
+    t.thrust = t.down = false;
+  }
+
+  private endAim(): void {
+    if (!this.aim) return;
+    this.finish(this.aim);
+    this.aim = null;
+    this.input.touch.fire = false;
   }
 
   private enableTouchMode(): void {

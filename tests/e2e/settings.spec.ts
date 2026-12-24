@@ -75,6 +75,27 @@ test('a rebound key works in the match, updates the hints and survives a reload'
   await expect(page.locator('#key-binds button[data-act="right"] kbd')).toHaveText('L');
 });
 
+test('number keys can be bound, and closing the settings stops waiting for a key', async ({ browser }) => {
+  const page = await openClient(browser, '?dev=1', 'Digits');
+  const bind = (act: string) => page.locator(`#key-binds button[data-act="${act}"]`);
+  await page.click('#btn-settings');
+  await bind('swap').click();
+  await page.keyboard.press('Digit1');
+  await expect(bind('swap').locator('kbd')).toHaveText('1');
+  // Two in a row: only the last one is waiting.
+  await bind('left').click();
+  await bind('jet').click();
+  await expect(bind('left').locator('kbd')).toHaveText('A');
+  await page.click('#btn-settings-close');
+  await expect(bind('jet').locator('kbd')).toHaveText('W');
+
+  await soloMatch(page);
+  const held = (await st(page)).me.weapon;
+  await page.keyboard.press('Digit1');
+  await expect.poll(async () => (await st(page)).me.weapon, { timeout: 3000 }).not.toBe(held);
+  expect((await st(page)).emotes).toEqual([]);
+});
+
 test('a gamepad moves, aims and fires', async ({ browser }) => {
   const page = await openClient(browser, '?dev=1', 'Padder');
   await soloMatch(page);

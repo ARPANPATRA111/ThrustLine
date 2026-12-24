@@ -39,6 +39,8 @@ test('friends, invites, quick chat, reports and spectators', async ({ browser })
   await expect(host.locator(`#lobby-players button[data-act="friend"][data-id="${guestKey}"]`)).toHaveCount(0);
 
   // The friend leaves; an invite from the profile panel brings them back with one tap.
+  // Leaving a room with people in it asks once.
+  await guest.click('#btn-leave');
   await guest.click('#btn-leave');
   await guest.waitForSelector('#scr-home:not(.hidden)');
   await host.click('#btn-invite-friends');

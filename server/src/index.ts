@@ -1322,6 +1322,9 @@ function addPlayerToRoom(ctx: Ctx, r: RoomRow, name: string, isBot: boolean): vo
     boost: 0,
     empRise: 0,
   });
+  // Arriving while the host's connection is down: someone has to be able to run the room.
+  const host = ctx.db.player.identity.find(r.hostIdentity);
+  if (!isBot && host && !host.connected) passHost(ctx, ctx.db.room.id.find(r.id) ?? r, roomPlayers(ctx, r.id));
   refreshListing(ctx, r.id);
 }
 
@@ -1381,6 +1384,7 @@ function holdForReconnect(ctx: Ctx, p: PlayerRow): void {
   ctx.db.dropJob.insert({ scheduledId: 0n, scheduledAt: atMicros(nowMicros(ctx) + secToMicros(grace)), identity: p.identity });
   // The room must not wait for an absent host: the lobby start button lives on their screen.
   if (r.hostIdentity.isEqual(p.identity)) passHost(ctx, r, roomPlayers(ctx, r.id).filter((q) => !q.identity.isEqual(p.identity)));
+  refreshListing(ctx, r.id);
 }
 
 function clearRoomJobs(ctx: Ctx, roomId: bigint, includePickups: boolean): void {
@@ -1407,7 +1411,12 @@ function refreshListing(ctx: Ctx, roomId: bigint): void {
     return;
   }
   const players = roomPlayers(ctx, roomId);
-  const humans = players.filter((p) => !p.isBot);
+  // Someone who closed the game holds their seat for a while, but is nobody to play with.
+  const humans = players.filter((p) => !p.isBot && p.connected);
+  if (humans.length === 0) {
+    if (old) ctx.db.roomListing.roomId.delete(roomId);
+    return;
+  }
   const ranked = humans.filter((p) => p.rating > 0);
   const row = {
     roomId,
@@ -1417,7 +1426,7 @@ function refreshListing(ctx: Ctx, roomId: bigint): void {
     hostName: players.find((p) => p.identity.isEqual(r.hostIdentity))?.name ?? '',
     state: r.state,
     humans: humans.length,
-    bots: players.length - humans.length,
+    bots: players.filter((p) => p.isBot).length,
     mapId: r.mapId,
     objective: r.match.objective,
     mode: r.mode,
@@ -1545,6 +1554,9 @@ function adoptConnection(ctx: Ctx, p: PlayerRow, r: RoomRow): void {
   const back = { ...p, connected: true };
   if (r.state === ROOM_PLAYING && !back.alive) back.respawnAtMicros = scheduleRespawn(ctx, back, C.JOIN_SPAWN_SEC);
   ctx.db.player.identity.update(back);
+  const host = ctx.db.player.identity.find(r.hostIdentity);
+  if (!host?.connected && !p.isBot) passHost(ctx, ctx.db.room.id.find(r.id)!, [back]);
+  refreshListing(ctx, r.id);
 }
 
 /** Put the sender into a room that is already running: they deploy a moment later. */
@@ -1584,8 +1596,10 @@ export const quickPlay = spacetimedb.reducer({ name: t.string(), dev: t.bool() }
   let bestKey: number[] = [];
   for (const r of ctx.db.room.iter()) {
     if (!r.quick || r.dev !== dev) continue;
-    const humans = roomPlayers(ctx, r.id).filter((p) => !p.isBot);
-    if (humans.length >= C.QUICK_MAX_HUMANS) continue;
+    const seats = roomPlayers(ctx, r.id).filter((p) => !p.isBot);
+    if (seats.length >= C.QUICK_MAX_HUMANS) continue;
+    const humans = seats.filter((p) => p.connected);
+    if (humans.length === 0) continue; // everyone in it has gone
     const ranked = humans.filter((p) => p.rating > 0);
     const avg = ranked.length ? ranked.reduce((s, p) => s + p.rating, 0) / ranked.length : myRating;
     const gap = Math.abs(avg - myRating);
@@ -1651,7 +1665,7 @@ export const duel = spacetimedb.reducer({ name: t.string(), dev: t.bool() }, (ct
   for (const r of ctx.db.room.iter()) {
     if (!r.duel || r.dev !== dev) continue;
     const humans = roomPlayers(ctx, r.id).filter((p) => !p.isBot);
-    if (humans.length !== 1 || ownerOf(ctx, humans[0].identity).isEqual(ownerOf(ctx, ctx.sender))) continue;
+    if (humans.length !== 1 || !humans[0].connected || ownerOf(ctx, humans[0].identity).isEqual(ownerOf(ctx, ctx.sender))) continue;
     const gap = Math.abs((humans[0].rating || R.RATING_START) - myRating);
     // Near your rating first, then whoever has waited longest.
     const key = [gap <= R.MATCH_RANGE ? 1 : 0, -Number(humans[0].joinedAt.microsSinceUnixEpoch / 1000n), -gap];
@@ -2257,7 +2271,7 @@ function collectPickups(ctx: Ctx, r: RoomRow, p: PlayerRow, pos: { x: number; y:
   const top = pos.y - C.PLAYER_H;
   for (const pk of [...ctx.db.pickup.roomId.filter(r.id)]) {
     if (pk.availableAtMicros !== 0n) continue;
-    if (!pickupActive(r.mode, pk.kind)) continue;
+    if (!pickupActive(r.mode, pk.kind, r.rules.infiniteAmmo)) continue;
     const px = pk.tx * C.TILE;
     const py = pk.ty * C.TILE;
     if (right <= px || left >= px + C.PICKUP_SIZE || pos.y <= py || top >= py + C.PICKUP_SIZE) continue;

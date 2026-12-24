@@ -137,7 +137,7 @@ export class LobbyView {
     const cpu = p.isBot ? '<span class="cpu-tag">CPU</span>' : !p.connected ? '<span class="lost-tag">LOST</span>' : '';
     const ping = !p.isBot ? `<span class="ping-tag" data-ping="${key}"></span>` : '';
     const color = playerCss(p.colorIdx, room.teams ? p.team : 0);
-    const initial = escapeHtml(p.name.replace(/^CPU /, '').charAt(0).toUpperCase() || '?');
+    const initial = escapeHtml([...p.name.replace(/^CPU /, '')][0]?.toUpperCase() ?? '?');
     // Host tools: move to the other team, remove from the room (not on your own row).
     let tools = '';
     if (!p.isBot && key !== myKey && !this.act.isFriend(key)) tools += `<button class="row-btn" data-act="friend" data-id="${key}" title="Add friend" aria-label="Add ${escapeHtml(p.name)} as a friend"><svg class="ic"><use href="#i-friend" /></svg></button>`;
@@ -146,7 +146,7 @@ export class LobbyView {
       if (key !== myKey) tools += `<button class="row-btn danger" data-act="kick" data-id="${key}" title="Remove from room" aria-label="Remove ${escapeHtml(p.name)}"><svg class="ic"><use href="#i-close" /></svg></button>`;
     }
     const team = room.teams ? ` team-${p.team}` : '';
-    return `<li class="pl${team}"><span class="avatar" style="background:${color};color:${color}"><span style="color:#071022">${initial}</span></span><span class="pname">${escapeHtml(p.name)}</span><span class="tag">${tierTag(p.rating)}${cpu}${you}${ping}${host}${tools}</span></li>`;
+    return `<li class="pl${team}${key === myKey ? ' mine' : ''}"><span class="avatar" style="background:${color};color:${color}"><span style="color:#071022">${initial}</span></span><span class="pname">${escapeHtml(p.name)}</span><span class="tag">${tierTag(p.rating)}${cpu}${you}${ping}${host}${tools}</span></li>`;
   }
 
   /** Update just the ping text; the row markup (and its entry animation) stays untouched. */

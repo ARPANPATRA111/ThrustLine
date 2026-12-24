@@ -365,7 +365,7 @@ export class Game implements WorldView {
     this.remotes.clear();
     for (const g of this.grenades.values()) g.sprite.destroy();
     this.grenades.clear();
-    for (const p of this.pickups.values()) p.sprite.destroy();
+    for (const p of this.pickups.values()) { p.sprite.destroy(); p.chute?.destroy(); }
     this.pickups.clear();
     for (const em of this.emotes.values()) em.sprite.destroy();
     this.emotes.clear();
@@ -500,6 +500,8 @@ export class Game implements WorldView {
       }
       const snap = this.local.applyServer(p, ps);
       if (snap === 'respawn') {
+        // The tab may have been hidden while the replay ran.
+        if (this.killcam) this.endKillcam(true);
         this.deathSpot = null;
         this.lookX = this.lookY = 0;
         this.dealt.clear();
@@ -575,8 +577,8 @@ export class Game implements WorldView {
       if (p.kind === PICKUP_DROP) {
         chute = new Sprite(this.tex.chute);
         chute.anchor.set(0.5, 1);
-        chute.y = -12;
-        sprite.addChild(chute);
+        chute.position.set(sprite.x, baseY - 12);
+        this.pickupLayer.addChild(chute);
       }
       v = { row: p, sprite, baseY, chute };
       this.pickups.set(p.id, v);
@@ -593,7 +595,7 @@ export class Game implements WorldView {
 
   pickupDelete(p: Pickup): void {
     const v = this.pickups.get(p.id);
-    if (v) { v.sprite.destroy(); this.pickups.delete(p.id); }
+    if (v) { v.sprite.destroy(); v.chute?.destroy(); this.pickups.delete(p.id); }
   }
 
   hillUpsert(h: Hill): void {
@@ -764,7 +766,7 @@ export class Game implements WorldView {
     const killer = this.rowOf(kKey);
     const self = vKey === kKey || e.cause === C.CAUSE_ACID;
     const css = (p?: Player) => playerCss(p?.colorIdx ?? 0, this.teams ? p?.team ?? 0 : 0);
-    this.hud.killFeed(self ? '' : killer?.name ?? '?', css(killer), e.cause, victim?.name ?? '?', css(victim), e.teamkill);
+    this.hud.killFeed(self ? '' : killer?.name ?? 'Someone who left', css(killer), e.cause, victim?.name ?? '?', css(victim), e.teamkill);
     const pos = this.positionOf(vKey);
     if (pos) this.deathBurst(pos.x, pos.y, this.colorOf(vKey));
     if (vKey === this.net.myKey && !self && kKey !== vKey) this.startKillcam(kKey);
@@ -774,14 +776,15 @@ export class Game implements WorldView {
       if (!next || !this.startKillcam(next)) this.specHold = { x: pos?.x ?? this.camera.x, y: pos?.y ?? this.camera.y, until: performance.now() + 1800, next };
     }
     if (vKey === this.net.myKey) {
-      this.killedBy = self ? (e.cause === C.CAUSE_ACID ? 'Dissolved in acid' : 'Blown up by your own grenade') : `Eliminated by ${killer?.name ?? '?'}`;
+      this.killedBy = self ? (e.cause === C.CAUSE_ACID ? 'Dissolved in acid' : `Blown up by your own ${e.cause === C.CAUSE_ROCKET ? 'rocket' : 'grenade'}`) : `Eliminated by ${killer?.name ?? 'someone who left'}`;
       const hp = killer?.alive ? Math.ceil(killer.hp) : 0;
       const did = Math.round(this.dealt.get(kKey) ?? 0);
-      this.killRecap = self ? '' : `${CAUSE_NAMES[e.cause] ?? ''} · they have ${hp} HP left · you dealt ${did}`;
+      this.killRecap = self || !killer ? '' : `${CAUSE_NAMES[e.cause] ?? ''} · they have ${hp} HP left · you dealt ${did}`;
       this.audio.play('death', 0.75);
     }
     if (kKey === this.net.myKey && !self) {
-      this.hud.showBanner(e.bounty ? 'BOUNTY! +150' : '+100', e.bounty ? '#ffd54a' : '#22d3ee', 1.2);
+      if (e.teamkill) this.hud.showBanner(`TEAMMATE DOWN ${C.SCORE_TEAMKILL}`, '#ff4d6d', 1.6);
+      else this.hud.showBanner(e.bounty ? 'BOUNTY! +150' : '+100', e.bounty ? '#ffd54a' : '#22d3ee', 1.2);
     }
   }
 
@@ -868,7 +871,7 @@ export class Game implements WorldView {
     let best: { x: number; y: number } | null = null;
     let bestD = 700;
     for (const p of this.pickups.values()) {
-      if (p.row.availableAtMicros !== 0n || !this.pickupsOn || !pickupActive(this.mode, p.row.kind)) continue;
+      if (p.row.availableAtMicros !== 0n || !this.pickupsOn || !pickupActive(this.mode, p.row.kind, this.rules.infiniteAmmo)) continue;
       const at = { x: (p.row.tx + 0.5) * C.TILE, y: (p.row.ty + 1) * C.TILE };
       if (p.row.kind === PICKUP_DROP) return at;
       const d = Math.hypot(at.x - x, at.y - y);
@@ -884,6 +887,8 @@ export class Game implements WorldView {
   onEmote(e: EmoteEv): void {
     if (!this.room || e.roomId !== this.room.id) return;
     const key = e.identity.toHexString();
+    // Our own is already up: showing it again would make it pop twice.
+    if (key === this.net.myKey && this.emotes.get(key)?.index === e.emote) return;
     const row = this.rowOf(key);
     this.applyEmote(key, e.emote, e.x, e.y, !!row?.alive);
   }
@@ -962,7 +967,9 @@ export class Game implements WorldView {
     if (!this.room || e.roomId !== this.room.id) return;
     const myTeam = this.localRow?.team ?? 0;
     if (e.team !== 0 && !this.spectating && e.team !== myTeam) return;
-    this.showChat(e.identity.toHexString(), e.line);
+    const key = e.identity.toHexString();
+    if (key === this.net.myKey && this.chats.get(key)?.line === e.line) return;
+    this.showChat(key, e.line);
   }
 
   /** Show our own line at once; the server's copy reaches everyone else. */
@@ -1412,11 +1419,12 @@ export class Game implements WorldView {
     for (const p of this.pickups.values()) {
       const falling = p.row.kind === PICKUP_DROP && p.row.availableAtMicros !== 0n;
       const avail = p.row.availableAtMicros === 0n || falling;
-      const show = this.pickupsOn && avail && pickupActive(this.mode, p.row.kind);
+      const show = this.pickupsOn && avail && pickupActive(this.mode, p.row.kind, this.rules.infiniteAmmo);
       p.sprite.visible = show;
-      if (p.chute) p.chute.visible = falling;
+      if (p.chute) p.chute.visible = falling && show;
       if (falling) {
         p.sprite.y = p.baseY - Math.max(0, Number(p.row.availableAtMicros) / 1000 - now) / 1000 * C.AIRDROP_FALL_PX_PER_SEC;
+        if (p.chute) p.chute.y = p.sprite.y - 12;
         // Mark the landing spot: the crate itself is above the screen for most of its fall.
         if (Math.floor(tSec * 1.5) !== Math.floor((tSec - dt) * 1.5)) this.effects.ring(p.sprite.x, p.baseY, 46, 0xffd54a, 0.6, true);
       }
@@ -1551,7 +1559,7 @@ export class Game implements WorldView {
     this.hudTimer -= dt;
     this.updateHud(now, frenzy);
     this.hud.update(dt);
-    if (!this.controls.usingTouch) this.hud.setCrosshair(this.controls.mouseX, this.controls.mouseY);
+    if (!this.controls.usingTouch) this.hud.setCrosshair(this.controls.mouseX, this.controls.mouseY, this.controls.enabled);
     if (playing) this.updateRadar(now);
     this.radar.root.visible = playing && !!this.localRow;
     this.governQuality(dt);

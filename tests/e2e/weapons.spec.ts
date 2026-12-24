@@ -112,7 +112,7 @@ test('every weapon works in Arms; Blades and Boom restrict loadouts', async ({ b
   await a.keyboard.press('KeyF');
   await expect.poll(async () => (await st(a)).me.weapon).toBe(0);
   await expectHit(a, b, 192, click, 'pistol');
-  await expectHit(a, b, 40, async () => { await a.keyboard.press('KeyR'); }, 'knife');
+  await expectHit(a, b, 40, async () => { await a.keyboard.press('KeyT'); }, 'knife');
   const booms0 = (await st(a)).booms;
   await faceOff(a, b, 120);
   await aimAtVictim(a);
