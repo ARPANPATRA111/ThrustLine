@@ -174,7 +174,7 @@ async function boot(): Promise<void> {
   const connected = home.connect();
   if (REGIONS.length > 1) for (const r of REGIONS) void measurePing(r).then((ms) => { pings.set(r.id, ms); showRegion(); renderRegions(); });
   setProgress(0.45, 'Synthesising audio…');
-  await audio.generate((f) => setProgress(0.45 + f * 0.55));
+  await audio.generate((f) => setProgress(0.45 + f * 0.55)).catch((e) => console.warn('some sounds are missing', e));
   setProgress(1, 'Ready');
   $('tap-label').textContent = INVITE ? `Join room ${INVITE}` : 'Tap to start';
   $('btn-tap').classList.remove('hidden');
@@ -414,9 +414,14 @@ async function boot(): Promise<void> {
     restarted: (which) => {
       if (which !== net || myRoomId === null) return;
       // Everything on screen came from the old connection: load the room again from scratch.
-      const code = watching ? null : Net.savedRoom;
+      const watched = watching !== null ? game.room?.code : undefined;
+      const seat = Net.savedRoom;
       leaveLocal(false);
-      Net.savedRoom = code;
+      if (watched) {
+        void watch(watched);
+        return;
+      }
+      Net.savedRoom = seat;
       void rejoinSaved();
     },
     chat: (e) => game.onChat(e),

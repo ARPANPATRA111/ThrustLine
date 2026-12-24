@@ -43,7 +43,7 @@ test('CPU players join, move and fight', async ({ browser }) => {
   await expect(page.locator('#mini-board .mb-crown')).toHaveCount(1);
 
   // Audio was unlocked by the first tap; a 30 s round is entirely Frenzy, so the Frenzy loop plays.
-  const audio = await page.evaluate(() => ({ state: (window as any).__tl.audio.ctx.state, music: (window as any).__tl.audio.musicKind }));
+  const audio = await page.evaluate(() => ({ state: (window as any).__tl.audio.mixer.ctx.state, music: (window as any).__tl.audio.musicKind }));
   console.log(`audio: ${JSON.stringify(audio)}`);
   expect(audio.state).toBe('running');
   expect(audio.music).toBe('musicFrenzy');
