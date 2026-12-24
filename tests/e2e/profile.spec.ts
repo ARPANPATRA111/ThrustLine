@@ -106,6 +106,8 @@ test('a finished round pays XP and season points, and locked stickers are refuse
   await a.waitForSelector('#scr-board:not(.hidden)', { timeout: 135_000 });
   await a.locator('#btn-to-lobby').click();
   await a.waitForSelector('#scr-lobby:not(.hidden)');
+  // Leaving a room with people in it asks once.
+  await a.locator('#btn-leave').click();
   await a.locator('#btn-leave').click();
   await a.waitForSelector('#scr-home:not(.hidden)');
 

@@ -13,6 +13,8 @@ const ROOM_KEY = 'tl:room';
 const TRANSFER_KEY = 'tl:transfer';
 /** Initial-connection retry delays (ms), then every 8 s. */
 const BACKOFF = [500, 1000, 2000, 4000, 8000];
+/** How long a new tab waits for the last one to give up the saved login. */
+const OWNER_WAIT_MS = 1500;
 
 export type ConnState = 'connecting' | 'waking' | 'connected' | 'reconnecting' | 'offline';
 
@@ -58,6 +60,8 @@ export interface NetHandlers {
   owner?: () => void;
   state?: (s: ConnState) => void;
   reconnected?: () => void;
+  /** The old connection could not be recovered: this is a new one, with nothing loaded yet. */
+  restarted?: (which: Net) => void;
 }
 
 export class Net {
@@ -115,10 +119,15 @@ export class Net {
       // Web Locks need a secure context; plain-http LAN play simply stays per-tab.
       if ('locks' in navigator) {
         this.ownsSaved = await new Promise<boolean>((resolve) => {
-          void navigator.locks.request(this.ownerLock, { ifAvailable: true }, (lock) => {
-            resolve(!!lock);
-            return lock ? new Promise<void>(() => {}) : undefined; // hold until the page closes
-          });
+          // A tab that crashed a moment ago may still hold it, so wait before calling this one
+          // a guest.
+          const wait = new AbortController();
+          setTimeout(() => wait.abort(), OWNER_WAIT_MS);
+          navigator.locks.request(this.ownerLock, { signal: wait.signal }, () => {
+            resolve(true);
+            // Hold until the page closes. A closing page is slow to give up its locks by itself.
+            return new Promise<void>((free) => window.addEventListener('pagehide', () => free(), { once: true }));
+          }).catch(() => resolve(false));
         });
       }
     }
@@ -132,16 +141,36 @@ export class Net {
     if (this.ownsSaved) localStorage.setItem(this.tokenKey, token);
   }
 
-  /** Connect (retrying with backoff until it works). Resolves on the first successful connection. */
+  /**
+   * Connect (retrying with backoff until it works). Resolves on the first successful connection.
+   * Asking again joins the attempt already running.
+   */
   connect(): Promise<void> {
+    return (this.connecting ??= this.keepConnected());
+  }
+  private connecting: Promise<void> | null = null;
+
+  private keepConnected(): Promise<void> {
     return new Promise((resolve) => {
       let attempt = 0;
+      let connectedBefore = false;
       const tryOnce = async () => {
         const savedToken = await this.pickToken();
         this.h.state?.(attempt === 0 ? 'connecting' : 'reconnecting');
         // Maincloud pauses idle databases; if the handshake is slow, say so.
         const wake = setTimeout(() => this.h.state?.('waking'), 3000);
         let established = false;
+        /** Automatic recovery gave up: start over with a fresh connection object. */
+        const startOver = () => {
+          this.conn = null;
+          this.roomSub = null;
+          this.roomSubId = null;
+          this.ownerSub = null;
+          this.trophiesLoaded = false;
+          attempt = 1;
+          this.h.state?.('reconnecting');
+          setTimeout(() => void tryOnce(), 1000);
+        };
         DbConnection.builder()
           .withUri(this.region.uri)
           .withDatabaseName(this.region.db)
@@ -155,6 +184,8 @@ export class Net {
             this.conn = conn;
             this.identity = identity;
             this.register(conn);
+            if (connectedBefore) this.safe.restarted?.(this);
+            connectedBefore = true;
             this.subscribeSelf(conn, identity);
             // Spare tabs are separate players, not this browser's returning one.
             if (this.ownsSaved && this.account) void conn.reducers.registerTransfer({ key: transferKey() }).catch(() => {});
@@ -168,23 +199,20 @@ export class Net {
           })
           .onDisconnect((_ctx, _err, next) => {
             this.h.state?.(next !== undefined ? 'reconnecting' : 'offline');
-            if (next === undefined && established) {
-              // Automatic recovery gave up: start over with a fresh connection object.
-              this.conn = null;
-              this.roomSub = null;
-              this.roomSubId = null;
-              attempt = 1;
-              setTimeout(() => void tryOnce(), 1000);
-            }
+            if (next === undefined && established) startOver();
           })
-          .onConnectError((_ctx, err) => {
+          .onConnectError((_ctx, err, next) => {
             clearTimeout(wake);
-            if (established) return; // the SDK's automatic reconnect handles established connections
+            if (next !== undefined) return; // the SDK is still trying by itself
             console.warn('connect failed', err);
-            if (/token|auth|401|403/i.test(String(err))) {
+            // Only a login the server really refuses is thrown away: it holds the player's progress,
+            // and a server that is restarting fails the same request with a 5xx.
+            const status = (err as { status?: number }).status;
+            if (status === 401 || status === 403) {
               sessionStorage.removeItem(this.tokenKey);
               localStorage.removeItem(this.tokenKey);
             }
+            if (established) return startOver();
             const delay = BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
             attempt++;
             this.h.state?.('reconnecting');
