@@ -324,6 +324,8 @@ export class BotManager {
   /** A connection opened ahead of time, so "Add CPU" only has to join the room. */
   private spare: Promise<{ conn: DbConnection; identity: Identity }> | null = null;
   private naming = new Set<string>();
+  /** Goes up when the room is left, so CPU players still on their way know not to stay. */
+  private visit = 0;
   /** The server CPU players join: the one hosting this tab's match. */
   region: () => Region = () => HOME;
 
@@ -358,6 +360,7 @@ export class BotManager {
 
   async add(roomCode: string): Promise<void> {
     this.adding++;
+    const visit = this.visit;
     // Reserve the name now: several adds can be in flight at once.
     const used = new Set([...this.bots.map((b) => b.name), ...this.naming]);
     const name = BOT_NAMES.find((n) => !used.has(n)) ?? `CPU ${this.bots.length + this.adding}`;
@@ -366,6 +369,10 @@ export class BotManager {
       const spare = this.spare;
       this.spare = null;
       const { conn, identity } = await (spare ?? openBotConnection(this.region())).catch(() => openBotConnection(this.region()));
+      if (visit !== this.visit) {
+        conn.disconnect();
+        return;
+      }
       this.warm();
       // A bot only needs its own rows: everything else comes from the host's view of the room.
       conn.subscriptionBuilder().subscribe([
@@ -377,6 +384,10 @@ export class BotManager {
       } catch (e) {
         conn.disconnect();
         throw e;
+      }
+      if (visit !== this.visit) {
+        conn.disconnect();
+        return;
       }
       void conn.reducers.choosePrimary({ weapon: PRIMARIES[Math.floor(Math.random() * PRIMARIES.length)] }).catch(() => {});
       void conn.reducers.chooseGrenade({ kind: Math.floor(Math.random() * (NADE_EMP + 1)) }).catch(() => {});
@@ -400,6 +411,7 @@ export class BotManager {
   }
 
   removeAll(): void {
+    this.visit++;
     while (this.bots.length) this.removeOne();
     this.cool();
   }

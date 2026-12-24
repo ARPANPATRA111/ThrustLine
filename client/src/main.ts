@@ -5,11 +5,12 @@ import '@fontsource/chakra-petch/latin-500.css';
 import '@fontsource/chakra-petch/latin-600.css';
 import '@fontsource/chakra-petch/latin-700.css';
 import './style.css';
+import './storage';
 import { Application } from 'pixi.js';
 import * as C from '@shared/config';
 import { MAP_NAMES } from '@shared/map';
 import { GRENADES, PRIMARIES, WEAPONS, effectiveNade, nadeOptions } from '@shared/weapons';
-import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, TIERS, placed, tierOf } from '@shared/rating';
+import { LEAVE_GRACE_SEC, PLACEMENT_ROUNDS, RATING_START, TIERS, placed, tierOf } from '@shared/rating';
 import type { Player, Profile, RatingBoard, Room, SeasonBoard, Trophy } from './module_bindings/types';
 import { Net, errorText } from './net/connection';
 import { HOME, REGIONS, measurePing, regionById, regionOfCode, type Region } from './net/regions';
@@ -20,7 +21,8 @@ import { stickerDataURL } from './render/stickers';
 import { TEAM_CSS, TEAM_NAMES, playerCss, setColorblind } from './render/soldier';
 import { Audio } from './audio/audio';
 import { Game } from './game/game';
-import { ACTIONS, DEFAULT_KEYS, Input, keyLabel, type Action } from './game/input';
+import { Input } from './game/input';
+import { ACTIONS, keyLabel, resolveKeys, type Action } from './game/keys';
 import { Hud, escapeHtml, pingClass, rankPlayers } from './ui/hud';
 import { TouchControls } from './ui/touch';
 import { LobbyView } from './ui/lobby';
@@ -32,6 +34,9 @@ import { Social } from './ui/social';
 import { OBJECTIVE_NAMES, RoomBrowser } from './ui/rooms';
 import { rankText, tierTag } from './ui/rank';
 import { Locker } from './ui/locker';
+import { Toasts, type ToastAction } from './ui/toasts';
+import { Modals } from './ui/modals';
+import { PadNav } from './ui/padnav';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -44,11 +49,11 @@ const TIPS = [
   'Tap thrust for a hop, hold it to fly.',
   'Shotgun recoil launches you: blast-jump across the rig.',
   'A 3-kill streak makes you a gold bounty worth +50.',
-  'The last minute is FRENZY: 1.5x damage, 2x fuel.',
+  'The last minute is FRENZY: 1.5x damage.',
   'Stay out of the green acid.',
   'Grenades bounce: bank them off walls.',
   'Shields soak damage before your health does.',
-  'Airdrops carry a railgun that pierces everyone on the line.',
+  'Airdrops carry a railgun or a rocket launcher.',
   'In the last 30 seconds the acid rises: climb or burn.',
   'Pick a gun and a grenade before each round. They stay yours until you die.',
   'Impact grenades burst on the first thing they touch, including you.',
@@ -68,19 +73,18 @@ function showOverlay(id: string, on: boolean): void {
   $(id).classList.toggle('hidden', !on);
 }
 
-export function toast(msg: string, kind: 'error' | 'info' = 'error', action?: { label: string; run: () => void }): void {
-  const el = document.createElement('div');
-  el.className = `toast ${kind === 'info' ? 'info' : ''}`;
-  el.textContent = msg;
-  if (action) {
-    const b = document.createElement('button');
-    b.className = 'btn primary sm';
-    b.textContent = action.label;
-    b.addEventListener('click', () => { el.remove(); action.run(); });
-    el.appendChild(b);
-  }
-  $('toasts').appendChild(el);
-  setTimeout(() => el.remove(), action ? 10000 : 3500);
+const toasts = new Toasts($('toasts'));
+function toast(msg: string, kind: 'error' | 'info' = 'error', action?: ToastAction): void {
+  toasts.show(msg, kind, action);
+}
+/** Messages go where they cover nothing: a free corner, the announcement lane, or the results. */
+function placeToasts(top: string | null): void {
+  const inMatch = !$('scr-game').classList.contains('hidden');
+  const host = top === 'scr-board' ? $('board-note') : inMatch && !top ? $('tc-lane') : document.body;
+  const el = $('toasts');
+  if (el.parentElement !== host) host.appendChild(el);
+  const menu = !$('scr-home').classList.contains('hidden') || !$('scr-lobby').classList.contains('hidden');
+  el.dataset.at = host !== document.body ? 'flow' : menu && !top ? 'side' : 'bottom';
 }
 
 /** The recovery panel: shown when the game keeps failing, or the graphics device was lost. */
@@ -190,6 +194,11 @@ async function boot(): Promise<void> {
   const myRoom = (): Room | undefined => (myRoomId !== null ? net.conn?.db.room.id.find(myRoomId) ?? undefined : undefined);
   const roomPlayers = (): Player[] => (myRoomId === null ? [] : [...(net.conn?.db.player.iter() ?? [])].filter((p) => p.roomId === myRoomId));
   const isHost = () => !!myRoom() && !!net.identity && myRoom()!.hostIdentity.isEqual(net.identity);
+  /** The scoreboard is a glance while the round runs, and a window of its own once it is over. */
+  const modals = new Modals((id) => id === 'scr-board' && myRoom()?.state !== 2, (top) => {
+    if (top !== 'scr-settings') input.cancelCapture();
+    placeToasts(top);
+  });
   const nameValue = () => ($<HTMLInputElement>('in-name').value.trim() || settings.name || randomCallsign()).slice(0, C.NAME_MAX);
 
   /** Wrap a reducer call: show SenderError text as a toast. */
@@ -236,11 +245,19 @@ async function boot(): Promise<void> {
     if (emoteDock.classList.contains('hidden') || $('scr-game').classList.contains('hidden')) return;
     const r = $('mini-board').getBoundingClientRect();
     if (r.width < 10) return;
-    emoteDock.style.top = `${Math.round(r.top)}px`;
+    // On a narrow screen the two buttons stack, and failing that they sit a row lower.
+    const row = document.querySelector('.tc-row')!.getBoundingClientRect();
+    const noRoom = () => r.left - 8 - emoteDock.offsetWidth < row.right + 4;
+    emoteDock.classList.remove('stack');
+    emoteDock.classList.toggle('stack', noRoom());
+    const tight = noRoom();
+    emoteDock.style.top = `${Math.round(tight ? row.bottom + 6 : r.top)}px`;
     emoteDock.style.right = `${Math.max(8, Math.round(window.innerWidth - r.left + 8))}px`;
   }
   window.addEventListener('resize', placeEmoteDock);
-  new ResizeObserver(placeEmoteDock).observe($('mini-board'));
+  const dockWatch = new ResizeObserver(placeEmoteDock);
+  dockWatch.observe($('mini-board'));
+  dockWatch.observe(document.querySelector('.tc-row')!);
   /** Dim the stickers this player has not earned yet. */
   const paintStickerLocks = (): void => {
     wheel.paintLocks((i) => (myLevel < C.STICKER_LEVELS[i] ? `Reach level ${C.STICKER_LEVELS[i]} to unlock` : C.EMOTES[i]));
@@ -256,6 +273,8 @@ async function boot(): Promise<void> {
     call,
     click: () => audio.play('click'),
     level: () => myLevel,
+    earned: (note) => earn(0, [note]),
+    inRoom: () => myRoomId !== null,
     inviteRoom: () => { const r = myRoom(); return r && !r.quick && !watching ? r.code : null; },
     join: (code) => join(code),
   });
@@ -291,6 +310,12 @@ async function boot(): Promise<void> {
   /** This player's rating as others see it (0 while placing). */
   let myRating = 0;
   let myProfile: Profile | null = null;
+  /** How far through the current level, 0 to 1. */
+  const levelShare = (xp: number): number => {
+    const level = C.levelOf(xp);
+    const from = C.xpForLevel(level);
+    return (xp - from) / (C.xpForLevel(level + 1) - from);
+  };
   function renderProfile(p: Profile): void {
     myProfile = p;
     myRating = placed(p.ratedRounds) ? Math.round(p.rating) : 0;
@@ -301,10 +326,8 @@ async function boot(): Promise<void> {
     rank.classList.toggle('hidden', p.ratedRounds === 0);
     renderRanked();
     myLevel = C.levelOf(p.xp);
-    const from = C.xpForLevel(myLevel);
-    const to = C.xpForLevel(myLevel + 1);
     $('pf-level').textContent = `LV ${myLevel}`;
-    $('pf-fill').style.transform = `scaleX(${(p.xp - from) / (to - from)})`;
+    $('pf-fill').style.transform = `scaleX(${levelShare(p.xp)})`;
     $('profile-chip').title = `${p.xp} XP · ${p.wins} wins · ${p.kills} kills · best round ${p.bestKills} kills`;
     $('profile-chip').classList.remove('hidden');
     paintStickerLocks();
@@ -350,6 +373,20 @@ async function boot(): Promise<void> {
     }).join('');
   }
 
+  /** Taps that arrive while a room is already being entered do nothing. */
+  let entering = false;
+  async function enterOnce(go: () => Promise<boolean>): Promise<boolean> {
+    if (entering) return false;
+    entering = true;
+    document.body.classList.add('entering');
+    try {
+      return await go();
+    } finally {
+      entering = false;
+      document.body.classList.remove('entering');
+    }
+  }
+
   const lobby = new LobbyView({
     send: (mode, roundSec, teams, rules, match) => void call(net.conn?.reducers.updateRoomSettings({ mode, roundSec, teams, rules, match })),
     kick: (target) => {
@@ -374,6 +411,14 @@ async function boot(): Promise<void> {
       if (s === 'connected') time.start();
     },
     reconnected: () => void rejoinSaved(),
+    restarted: (which) => {
+      if (which !== net || myRoomId === null) return;
+      // Everything on screen came from the old connection: load the room again from scratch.
+      const code = watching ? null : Net.savedRoom;
+      leaveLocal(false);
+      Net.savedRoom = code;
+      void rejoinSaved();
+    },
     chat: (e) => game.onChat(e),
     invite: (e) => social.onInvite(e),
     friends: (rows) => { social.setFriends(rows); queueRoute(); },
@@ -403,6 +448,7 @@ async function boot(): Promise<void> {
       }
       renderSeason();
       social.renderDevices();
+      social.renderDaily();
     },
     kicked: (e) => {
       toast(e.reason || `The host removed you from room ${e.roomCode}`);
@@ -411,23 +457,32 @@ async function boot(): Promise<void> {
     pong: (e) => time.onPong(e.clientMs, e.serverMicros),
     profile: (p, old) => {
       if (p.identity.toHexString() !== home.ownerKey) return;
-      const was = myLevel;
+      // After a reconnect rows arrive as new ones, and a first round creates the profile.
+      const known = old ?? (myProfile?.identity.isEqual(p.identity) ? myProfile : null);
+      const before = known ?? (myRoomId !== null && p.rounds === 1 ? { xp: 0, rounds: 0, ratedRounds: 0, abandons: 0, rating: RATING_START } : null);
       renderProfile(p);
-      if (old && p.xp > old.xp) toast(`+${p.xp - old.xp} XP`, 'info');
-      if (old && p.ratedRounds > old.ratedRounds) {
-        const change = Math.round(p.rating) - Math.round(old.rating);
+      if (!before) return;
+      const gained = p.xp - before.xp;
+      const notes: string[] = [];
+      let cheer = false;
+      if (p.ratedRounds > before.ratedRounds) {
+        const change = Math.round(p.rating) - Math.round(before.rating);
         const tier = tierOf(p.rating);
-        if (p.abandons > old.abandons) toast(`Left a rated round: counted as a loss (${change >= 0 ? '+' : ''}${change})`);
-        else if (!placed(p.ratedRounds)) toast(`Placement round ${p.ratedRounds} of ${PLACEMENT_ROUNDS} done`, 'info');
-        else if (!placed(old.ratedRounds)) { audio.play('sting', 0.6); toast(`Placed: ${tier.name} ${Math.round(p.rating)}`, 'info'); }
-        else if (tier.min > tierOf(old.rating).min) { audio.play('sting', 0.6); toast(`Promoted to ${tier.name}! Rating ${Math.round(p.rating)}`, 'info'); }
-        else toast(`Rating ${change >= 0 ? '+' : ''}${change} · ${tier.name} ${Math.round(p.rating)}`, 'info');
+        if (p.abandons > before.abandons) toast(`Left a rated round: counted as a loss (${change >= 0 ? '+' : ''}${change})`);
+        else if (!placed(p.ratedRounds)) notes.push(`Placement round ${p.ratedRounds} of ${PLACEMENT_ROUNDS}`);
+        else if (!placed(before.ratedRounds)) { cheer = true; notes.push(`Placed: ${tier.name} ${Math.round(p.rating)}`); }
+        else if (tier.min > tierOf(before.rating).min) { cheer = true; notes.push(`Promoted to ${tier.name} ${Math.round(p.rating)}`); }
+        else notes.push(`Rating ${change >= 0 ? '+' : ''}${change} · ${tier.name} ${Math.round(p.rating)}`);
       }
-      if (old && myLevel > was) {
-        audio.play('sting', 0.6);
-        const opened = C.STICKER_LEVELS.findIndex((need) => need === myLevel);
-        toast(opened >= 0 ? `LEVEL ${myLevel}! ${C.EMOTES[opened]} sticker unlocked` : `LEVEL ${myLevel}!`, 'info');
+      const was = C.levelOf(before.xp);
+      if (myLevel > was) {
+        cheer = true;
+        const opened = C.EMOTES.filter((_, i) => C.STICKER_LEVELS[i] > was && C.STICKER_LEVELS[i] <= myLevel);
+        notes.push(`Level ${myLevel}!`, ...opened.map((name) => `${name} sticker unlocked`));
       }
+      if (cheer) audio.play('sting', 0.6);
+      if (p.rounds > before.rounds) earn(gained, notes);
+      else if (gained > 0) toast([`+${gained} XP`, ...notes].join(' · '), 'info');
     },
     seasonBoard: (rows) => {
       boardRows = rows;
@@ -441,6 +496,10 @@ async function boot(): Promise<void> {
     pass: (pass) => { const w = passWaiters.shift(); w?.(pass); },
     roomChanged: (r) => {
       if (r && r.id === myRoomId) game.setRoom(r);
+      if (!r && watching !== null && !myRoom()) {
+        leaveLocal(false);
+        toast('That room has closed', 'info');
+      }
       queueRoute();
     },
     playerUpsert: (p, old) => {
@@ -448,6 +507,10 @@ async function boot(): Promise<void> {
       if (mine) {
         if (p.roomId !== myRoomId) {
           enterRoom(p.roomId);
+          restoreLoadout();
+        } else if (watching !== null) {
+          // Taking a seat in the room being watched: its rows are already here.
+          stopWatching();
           restoreLoadout();
         }
         if (old && old.alive && !p.alive) game.killedBy = game.killedBy || 'Eliminated';
@@ -489,23 +552,77 @@ async function boot(): Promise<void> {
   // The connection may already be up (it was started during loading): start the clock sync now.
   if (net.conn) time.start();
 
+  // ---------------------------------------------------------------- what a round paid
+  /** Shown inside the results; as one message if it only arrives once they are gone. */
+  let earned: { xp: number; notes: string[]; shown: boolean } | null = null;
+  let earnedTimer: ReturnType<typeof setTimeout> | undefined;
+  function earn(xp: number, notes: string[]): void {
+    if (myRoomId === null) {
+      if (xp > 0 || notes.length) toast([...(xp > 0 ? [`+${xp} XP`] : []), ...notes].join(' · '), 'info');
+      return;
+    }
+    earned ??= { xp: 0, notes: [], shown: false };
+    earned.xp += xp;
+    earned.notes.push(...notes);
+    queueRoute();
+    clearTimeout(earnedTimer);
+    // The profile and the results come in separate rows, in either order.
+    earnedTimer = setTimeout(() => {
+      if (!earned || earned.shown) return;
+      toast([...(earned.xp > 0 ? [`+${earned.xp} XP`] : []), ...earned.notes].join(' · '), 'info');
+      earned = null;
+    }, 900);
+  }
+  let rewardsHtml = '';
+  function renderRewards(ended: boolean): void {
+    if (!ended && earned?.shown) earned = null;
+    const now = ended && !watching ? earned : null;
+    if (now) now.shown = true;
+    const html = !now ? '' : [
+      now.xp > 0 ? `<b class="rw xp">+${now.xp} XP</b>` : '',
+      myProfile ? `<span class="rw">LV ${myLevel}<span class="pf-bar"><i style="transform:scaleX(${levelShare(myProfile.xp)})"></i></span></span>` : '',
+      ...now.notes.map((n) => `<span class="rw">${escapeHtml(n)}</span>`),
+    ].join('');
+    $('rewards').classList.toggle('hidden', !html);
+    if (html !== rewardsHtml) $('rewards').innerHTML = html;
+    rewardsHtml = html;
+  }
+
+  function stopWatching(): void {
+    watching = null;
+    game.spectating = false;
+    document.body.classList.remove('spectating');
+  }
+
   function enterRoom(roomId: bigint): void {
+    // An invite can be accepted with a window open over the menu.
+    for (const id of ['scr-settings', 'scr-howto', 'scr-season', 'scr-rooms', 'scr-report']) showOverlay(id, false);
+    closePause();
+    // An invite can also be accepted while watching, or in the middle of training.
+    stopWatching();
+    if (training === 'on') training = null;
+    duelOpponent = '';
     game.clear();
     boardHtml = '';
     pendingPrimary = null;
     pendingNade = null;
+    listedPending = null;
     myRoomId = roomId;
     net.subscribeRoom(roomId);
     const r = myRoom();
     if (r) Net.savedRoom = r.code;
   }
 
+  function releaseWakeLock(): void {
+    void wakeLock?.release().catch(() => {});
+    wakeLock = null;
+  }
+
   function leaveLocal(callServer: boolean): void {
     if (callServer && !watching) void net.conn?.reducers.leaveRoom({}).catch(() => {});
-    watching = null;
+    stopWatching();
     training = null;
     duelOpponent = '';
-    document.body.classList.remove('spectating');
     Net.savedRoom = null;
     myRoomId = null;
     boardHtml = '';
@@ -513,10 +630,9 @@ async function boot(): Promise<void> {
     pendingNade = null;
     net.subscribeRoom(null);
     game.clear();
-    menuOpen = false;
-    showOverlay('scr-menu', false);
-    void wakeLock?.release().catch(() => {});
-    wakeLock = null;
+    boardHeld = false;
+    closePause();
+    releaseWakeLock();
     if (INVITE) history.replaceState(null, '', location.pathname + (DEV ? '?dev=1' : ''));
     queueRoute();
   }
@@ -527,7 +643,8 @@ async function boot(): Promise<void> {
     try {
       await net.conn.reducers.joinRoom({ code, name: nameValue(), bot: false });
     } catch {
-      Net.savedRoom = null;
+      // Refused, so the seat is gone. If the line dropped instead, the next connection tries again.
+      if (net.conn) Net.savedRoom = null;
       queueRoute();
     }
   }
@@ -550,10 +667,10 @@ async function boot(): Promise<void> {
       n.h = home.h;
       nets.set(r.id, n);
     }
-    if (!n.conn) {
-      const ready = n.connect();
-      const late = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 12000));
-      await Promise.race([ready, late]);
+    void n.connect();
+    for (const start = performance.now(); !n.conn; ) {
+      if (performance.now() - start > 12_000) throw new Error('timeout');
+      await new Promise((done) => setTimeout(done, 50));
     }
     return n;
   }
@@ -563,12 +680,21 @@ async function boot(): Promise<void> {
   /** Show a match server who this player is at home, so its rounds count there. */
   async function passTo(n: Net): Promise<void> {
     if (n === home || !home.conn || !n.conn || !n.identity) return;
-    const pass = new Promise<string>((resolve, reject) => {
-      passWaiters.push(resolve);
-      setTimeout(() => reject(new Error('no pass')), 8000);
-    });
-    await home.conn.reducers.requestPass({ remote: n.identity.toHexString() });
-    await n.conn.reducers.usePass({ pass: await pass });
+    let got: (pass: string | null) => void = () => {};
+    const pass = new Promise<string | null>((resolve) => { got = resolve; });
+    const late = setTimeout(() => got(null), 8000);
+    passWaiters.push(got);
+    try {
+      await home.conn.reducers.requestPass({ remote: n.identity.toHexString() });
+      const signed = await pass;
+      if (!signed) throw new Error('no pass');
+      await n.conn.reducers.usePass({ pass: signed });
+    } finally {
+      clearTimeout(late);
+      // A request that failed must not take the pass meant for the next one.
+      const i = passWaiters.indexOf(got);
+      if (i >= 0) passWaiters.splice(i, 1);
+    }
   }
 
   /** Play on this server from now on. Leaves a room on another server first. */
@@ -640,10 +766,11 @@ async function boot(): Promise<void> {
       for (const id of ['scr-respawn', 'scr-loadout', 'scr-board', 'scr-menu']) showOverlay(id, false);
       game.stop();
       game.setAttract(true);
-      input.enabled = false;
+      setPlaying(false);
       setEmoteOpen(false);
       $('emote-dock').classList.add('hidden');
       wasDead = false;
+      renderRewards(false);
       checkRotate();
       return;
     }
@@ -652,7 +779,10 @@ async function boot(): Promise<void> {
       showScreen('scr-lobby');
       game.stop();
       game.setAttract(true);
-      input.enabled = false;
+      setPlaying(false);
+      closePause();
+      boardHeld = false;
+      renderRewards(false);
       for (const id of ['scr-respawn', 'scr-loadout', 'scr-board']) showOverlay(id, false);
       setEmoteOpen(false);
       $('emote-dock').classList.add('hidden');
@@ -663,7 +793,10 @@ async function boot(): Promise<void> {
       if (regroup.length && isHost()) void sendRegroupInvites(room);
       return;
     }
-    showScreen('scr-game');
+    if ($('scr-game').classList.contains('hidden')) {
+      showScreen('scr-game');
+      showOverlay('scr-season', false); // the round starts whatever the lobby had open
+    }
     touch.show(isTouchDevice || input.usingTouch);
     touch.setButtons(game.touchButtons());
     $('btn-fullscreen').classList.toggle('hidden', !document.fullscreenEnabled);
@@ -672,7 +805,12 @@ async function boot(): Promise<void> {
     const ended = room.state === 2;
     const choosing = room.state === 3;
     const dead = !me.alive && !ended && !choosing;
-    input.enabled = !ended && !choosing && !menuOpen;
+    if (ended) closePause();
+    if (menuOpen) $('menu-leave-warn').classList.toggle('hidden', !leavingCosts());
+    if (ended || choosing) boardHeld = false;
+    setPlaying(!ended && !choosing && !menuOpen);
+    document.body.classList.toggle('dead', dead);
+    document.body.classList.toggle('free-ammo', room.rules.infiniteAmmo);
     // The loadout picks stay up through the killcam, or the replay would eat most of the wait.
     showOverlay('scr-respawn', dead && !menuOpen);
     $('scr-respawn').classList.toggle('replay', game.inKillcam);
@@ -680,21 +818,62 @@ async function boot(): Promise<void> {
     showOverlay('scr-loadout', choosing && !menuOpen);
     if (choosing) renderLoadout(me, room);
     // Emotes are for the match only; the dock stays above the respawn overlay while dead.
-    $('emote-dock').classList.toggle('hidden', ended || choosing || menuOpen);
-    if (ended || choosing || menuOpen) setEmoteOpen(false);
+    const covered = ended || choosing || menuOpen || boardHeld;
+    $('emote-dock').classList.toggle('hidden', covered);
+    if (covered) setEmoteOpen(false);
     // The picker only ever opens from the button/key; dying leaves it closed. Close it on respawn
     // so it does not cover the weapon picker when the next death screen appears.
     else if (!dead && wasDead) setEmoteOpen(false);
     wasDead = dead;
     if (dead) renderRespawn(me, room);
     else game.killedBy = '';
-    showOverlay('scr-board', ended || (boardHeld && !choosing));
-    if (ended || (boardHeld && !choosing)) renderBoard(ended);
+    renderRewards(ended);
+    showBoard(ended);
     placeEmoteDock();
     checkRotate();
     fillQuickRoom(room);
     duelStatus(room);
     $('training').classList.toggle('hidden', training !== 'on' || ended);
+  }
+
+  /** Hand the keyboard, mouse and sticks to the match, or take them back. */
+  function setPlaying(on: boolean): void {
+    if (on === input.enabled) return;
+    input.enabled = on;
+    if (on) {
+      // A button that still has the focus would be pressed by the jetpack key.
+      if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+    } else {
+      input.reset();
+      touch.release();
+    }
+  }
+  /** The pause menu, and what was opened from it, never outlive the round they were opened in. */
+  function closePause(): void {
+    if (!menuOpen) return;
+    menuOpen = false;
+    for (const id of ['scr-menu', 'scr-settings', 'scr-howto']) showOverlay(id, false);
+  }
+  let boardEnded = false;
+  let boardRoom = 0;
+  function showBoard(ended: boolean): void {
+    const on = ended || boardHeld;
+    if (on) renderBoard(ended);
+    const opening = on && ($('scr-board').classList.contains('hidden') || ended !== boardEnded);
+    showOverlay('scr-board', on);
+    const list = $('board-scroll');
+    const room = on ? list.clientHeight : 0;
+    if (on && (opening || room !== boardRoom)) {
+      // The table scrolls when it has to, so keep this player's row in it: as it opens, and when
+      // the rewards arrive and take some of its height.
+      const mine = list.querySelector<HTMLElement>('tr.me');
+      list.scrollTop = mine ? mine.offsetTop + mine.offsetHeight - list.clientHeight + 8 : 0;
+    }
+    boardRoom = room;
+    if (ended !== boardEnded) {
+      boardEnded = ended;
+      modals.sync();
+    }
   }
 
   // ---------------------------------------------------------------- spectating
@@ -703,8 +882,11 @@ async function boot(): Promise<void> {
   function routeSpectator(room: Room): void {
     document.body.classList.add('spectating');
     $('emote-dock').classList.add('hidden');
-    input.enabled = false;
-    for (const id of ['scr-respawn', 'scr-loadout', 'scr-menu']) showOverlay(id, false);
+    setPlaying(false);
+    document.body.classList.remove('dead');
+    if (room.state === 2) closePause();
+    if (room.state !== 1) boardHeld = false;
+    for (const id of ['scr-respawn', 'scr-loadout']) showOverlay(id, false);
     if (room.state === 0 || room.state === 3) {
       game.stop();
       game.setAttract(true);
@@ -718,8 +900,8 @@ async function boot(): Promise<void> {
     $('spec-name').textContent = info?.name ?? (game.inKillcam ? 'Killcam' : room.state === 1 ? 'Waiting for players' : room.state === 2 ? 'Round over' : 'Waiting for the round to start');
     $('spec-info').textContent = info ? `${info.hp} HP${info.shield ? ` +${info.shield}` : ''} · ${WEAPONS[info.weapon]?.name ?? ''}` : '';
     $('btn-skip-killcam').classList.toggle('hidden', !game.inKillcam);
-    showOverlay('scr-board', room.state === 2 || boardHeld);
-    if (room.state === 2 || boardHeld) renderBoard(room.state === 2);
+    renderRewards(false);
+    showBoard(room.state === 2);
   }
   const cycleSpectate = (step: number) => {
     const list = game.spectateTargets();
@@ -766,32 +948,36 @@ async function boot(): Promise<void> {
     ['knifed', 'Swing your knife'],
     ['kill', 'Take down a CPU'],
   ];
-  const startTraining = async () => {
+  const startTraining = async (): Promise<boolean> => {
     audio.play('click');
     settings.trained = true;
     saveSettings(settings);
     $('train-hint').classList.add('hidden');
     saveName();
     training = 'setup';
+    trainingDone = false;
     game.did = { moved: false, flew: false, fired: false, threw: false, knifed: false };
-    if (!(await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: 180, dev: false })))) training = null;
+    const ok = await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: 180, dev: false }));
+    if (!ok) training = null;
+    return ok;
   };
-  $('btn-training').addEventListener('click', () => void startTraining());
-  $('btn-train-hint').addEventListener('click', () => void startTraining());
+  for (const id of ['btn-training', 'btn-train-hint']) $(id).addEventListener('click', () => void enterOnce(startTraining));
   async function setUpTraining(room: Room): Promise<void> {
     training = 'on';
     await call(net.conn?.reducers.updateRoomSettings({ mode: C.MODE_ARMS, roundSec: 180, teams: false, rules: { ...room.rules, botSkill: C.BOT_EASY }, match: { ...room.match, objective: C.OBJECTIVE_KILLS } }));
     try {
       await Promise.all([game.bots.add(room.code), game.bots.add(room.code)]);
     } catch (e) { toast(errorText(e)); }
-    await call(net.conn?.reducers.startRound({}));
+    if (training === 'on' && myRoomId === room.id) await call(net.conn?.reducers.startRound({}));
   }
   let trainingDone = false;
+  let trainingHtml = '';
   setInterval(() => {
     if (training !== 'on') return;
     const me = myRow();
     const done = (k: string) => (k === 'kill' ? (me?.kills ?? 0) > 0 : game.did[k as keyof typeof game.did]);
-    $('training').innerHTML = TRAIN_STEPS.map(([k, text]) => `<li class="${done(k) ? 'ok' : ''}">${text}</li>`).join('');
+    const html = TRAIN_STEPS.map(([k, text]) => `<li class="${done(k) ? 'ok' : ''}">${text}</li>`).join('');
+    if (html !== trainingHtml) $('training').innerHTML = trainingHtml = html;
     if (!trainingDone && TRAIN_STEPS.every(([k]) => done(k))) {
       trainingDone = true;
       audio.play('sting', 0.6);
@@ -813,9 +999,12 @@ async function boot(): Promise<void> {
   }
   $('btn-regroup').addEventListener('click', async () => {
     audio.play('click');
-    regroup = roomPlayers().filter((p) => !p.isBot && p.identity.toHexString() !== net.myKey);
-    leaveLocal(true);
-    await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
+    const group = roomPlayers().filter((p) => !p.isBot && p.identity.toHexString() !== net.myKey);
+    await enterOnce(async () => {
+      regroup = group;
+      leaveLocal(true);
+      return call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
+    });
   });
 
   /** Quick Play: the host's tab keeps the room lively with CPU players, and gives them up to humans. */
@@ -940,7 +1129,7 @@ async function boot(): Promise<void> {
   setInterval(() => {
     if ($('scr-respawn').classList.contains('hidden')) return;
     const left = game.respawnLeft();
-    const total = C.RESPAWN_SEC * 1000;
+    const total = (myRoom()?.duel ? C.DUEL_RESPAWN_SEC : C.RESPAWN_SEC) * 1000;
     $('respawn-count').textContent = String(Math.ceil(left / 1000));
     $('ring-fg').style.strokeDashoffset = String(276.5 * (1 - Math.min(1, left / total)));
   }, 100);
@@ -983,29 +1172,35 @@ async function boot(): Promise<void> {
     const room = myRoom();
     const teams = !!room?.teams;
     let ranked = rankPlayers(roomPlayers());
+    let order: number[] = [];
+    let heads: string[] = [];
     $('board-title').textContent = ended ? 'ROUND OVER' : 'SCOREBOARD';
     $('winner').classList.toggle('hidden', !ended || ranked.length === 0);
     if (teams) {
       // Team match: group by team, team with the higher total wins.
       const caps = game.flagCaps();
       const [red, blue] = caps ?? game.teamScores();
-      ranked = [...ranked.filter((p) => p.team === C.TEAM_RED), ...ranked.filter((p) => p.team === C.TEAM_BLUE)];
       const myTeam = myRow()?.team ?? 0;
       // Level on captures, the team with more points takes it, as it does for XP.
       const [tieRed, tieBlue] = game.teamScores();
       const lead = red !== blue ? red - blue : caps ? tieRed - tieBlue : 0;
       const win = lead === 0 ? 0 : lead > 0 ? C.TEAM_RED : C.TEAM_BLUE;
+      order = win === C.TEAM_BLUE ? [C.TEAM_BLUE, C.TEAM_RED] : [C.TEAM_RED, C.TEAM_BLUE];
+      heads = [`${red}`, `${blue}`];
+      ranked = order.flatMap((team) => ranked.filter((p) => p.team === team));
       $('winner-name').innerHTML = win === 0 ? `DRAW · ${red} – ${blue}` : `<span style="color:${TEAM_CSS[win]}">${TEAM_NAMES[win]} TEAM WINS</span> · ${Math.max(red, blue)} – ${Math.min(red, blue)}${win === myTeam ? ' · VICTORY' : ''}`;
     } else if (ended && ranked[0]) {
       $('winner-name').textContent = ranked[0].identity.toHexString() === net.myKey ? 'YOU WIN!' : `${ranked[0].name} wins`;
     }
+    /** A heading above each side, the one in front first. */
+    const teamHead = (p: Player, i: number) => (!teams || ranked[i - 1]?.team === p.team ? '' : `<tr class="team-row" style="color:${TEAM_CSS[p.team]}"><td></td><td>${TEAM_NAMES[p.team]} TEAM</td><td class="num">${heads[p.team - 1] ?? ''}</td><td></td><td></td><td></td></tr>`);
     const boardRows = ranked.map((p, i) => {
       const me = p.identity.toHexString() === net.myKey ? ' class="me"' : '';
       const ping = p.isBot ? '<span class="cpu-tag">CPU</span>' : !p.connected ? '<span class="lost-tag">LOST</span>' : p.pingMs ? `<span class="ping ${pingClass(p.pingMs)}">${p.pingMs}</span>` : '–';
       const rank = teams ? ranked.filter((q, j) => j <= i && q.team === p.team).length : i + 1;
       const key = p.identity.toHexString();
       const tools = p.isBot || key === net.myKey || watching ? '' : `<span class="row-tools">${social.isFriend(key) ? '' : `<button class="row-btn" data-act="friend" data-id="${key}" title="Add friend" aria-label="Add ${escapeHtml(p.name)} as a friend"><svg class="ic"><use href="#i-friend" /></svg></button>`}<button class="row-btn" data-act="report" data-id="${key}" title="Report" aria-label="Report ${escapeHtml(p.name)}"><svg class="ic"><use href="#i-flag" /></svg></button></span>`;
-      return `<tr${me}><td><span class="rank r${rank}">${rank}</span></td><td><span class="pn"><span class="avatar" style="width:12px;height:12px;border-radius:4px;background:${playerCss(p.colorIdx, teams ? p.team : 0)};color:${playerCss(p.colorIdx, teams ? p.team : 0)}"></span>${escapeHtml(p.name)}${tierTag(p.rating)}${tools}</span></td><td class="num">${p.score}</td><td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${ping}</td></tr>`;
+      return `${teamHead(p, i)}<tr${me}><td><span class="rank r${rank}">${rank}</span></td><td><span class="pn"><span class="avatar" style="width:12px;height:12px;border-radius:4px;background:${playerCss(p.colorIdx, teams ? p.team : 0)};color:${playerCss(p.colorIdx, teams ? p.team : 0)}"></span><span class="pname">${escapeHtml(p.name)}</span>${tierTag(p.rating)}${tools}</span></td><td class="num">${p.score}</td><td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${ping}</td></tr>`;
     }).join('');
     if (boardRows !== boardHtml) {
       $('board-body').innerHTML = boardRows;
@@ -1013,9 +1208,8 @@ async function boot(): Promise<void> {
     }
     $('end-actions').classList.toggle('hidden', !ended);
     $('btn-again').classList.toggle('hidden', !isHost() || !!room?.quick);
-    $('btn-to-lobby').classList.toggle('hidden', !isHost() || !!room?.quick);
+    $('btn-to-lobby').classList.toggle('hidden', !isHost() || !!room?.quick || !!room?.duel);
     $('btn-regroup').classList.toggle('hidden', !room?.quick || !!watching || roomPlayers().filter((p) => !p.isBot).length < 2);
-    $('btn-end-leave').classList.toggle('hidden', !!watching);
     $('lobby-countdown').classList.toggle('hidden', !ended);
     updateCountdown();
   }
@@ -1024,13 +1218,23 @@ async function boot(): Promise<void> {
     const room = myRoom();
     if (!room || room.state !== 2 || room.lobbyAtMicros === 0n) return;
     const left = Math.max(0, Math.ceil((Number(room.lobbyAtMicros) / 1000 - time.serverNow()) / 1000));
-    $('lobby-countdown').textContent = room.quick ? `Next round in ${left} s` : `Everyone returns to the lobby in ${left} s`;
+    $('lobby-countdown').textContent = room.quick || room.duel ? `Next round in ${left} s` : `Everyone returns to the lobby in ${left} s`;
   }
   setInterval(updateCountdown, 250);
-  input.onScoreboard = (show) => { boardHeld = show; queueRoute(); };
-  $('mini-board').addEventListener('click', () => { boardHeld = !boardHeld; queueRoute(); });
+  const holdBoard = (show: boolean) => {
+    const on = show && myRoom()?.state === 1 && !menuOpen;
+    if (on === boardHeld) return;
+    boardHeld = on;
+    queueRoute();
+  };
+  input.onScoreboard = holdBoard;
+  input.ownsTab = () => {
+    const top = modals.top();
+    return !$('scr-game').classList.contains('hidden') && (top === null || (top === 'scr-board' && boardHeld));
+  };
+  $('mini-board').addEventListener('click', () => holdBoard(!boardHeld));
   $('scr-board').addEventListener('click', (e) => {
-    if (boardHeld && !(e.target as HTMLElement).closest('button')) { boardHeld = false; queueRoute(); }
+    if (boardHeld && !(e.target as HTMLElement).closest('button')) holdBoard(false);
   });
 
   // ---------------------------------------------------------------- menu & settings
@@ -1046,14 +1250,39 @@ async function boot(): Promise<void> {
   const openMenu = (open: boolean) => {
     menuOpen = open;
     showOverlay('scr-menu', open);
-    $('menu-leave-warn').classList.toggle('hidden', !open || !leavingCosts());
     if (open) {
+      boardHeld = false;
       input.reset();
       setEmoteOpen(false);
     }
     queueRoute();
   };
-  input.onMenu = () => openMenu(!menuOpen);
+  const CLOSABLE = ['scr-settings', 'scr-howto', 'scr-season', 'scr-rooms', 'scr-report'];
+  /** Close the window on top. False if there was none that a player may dismiss. */
+  const goBack = (): boolean => {
+    if (wheel.isOpen || chatWheel.isOpen) setEmoteOpen(false);
+    else if (modals.top() === 'scr-menu') openMenu(false);
+    else if (CLOSABLE.includes(modals.top() ?? '')) modals.close(modals.top()!);
+    else if (boardHeld) holdBoard(false);
+    else return false;
+    return true;
+  };
+  /** Pausing makes sense while a round runs or is about to. */
+  const pause = () => {
+    const state = myRoom()?.state;
+    if (state === 1 || state === 3) openMenu(true);
+  };
+  input.onEscape = () => { if (!goBack()) pause(); };
+  new PadNav({
+    scope: () => {
+      const top = modals.top();
+      if (top) return boardHeld && top === 'scr-board' ? null : $(top);
+      if (!$('scr-respawn').classList.contains('hidden')) return $('scr-respawn');
+      return ['scr-loading', 'scr-home', 'scr-lobby'].map((id) => $(id)).find((el) => !el.classList.contains('hidden')) ?? null;
+    },
+    back: goBack,
+    menu: () => { if (menuOpen) openMenu(false); else pause(); },
+  });
   input.onQuickEmote = (slot) => {
     if (!$('emote-dock').classList.contains('hidden')) sendEmote(settings.quickStickers[slot] ?? slot);
   };
@@ -1084,11 +1313,11 @@ async function boot(): Promise<void> {
   $('btn-menu-howto').addEventListener('click', () => showOverlay('scr-howto', true));
   $('btn-settings').addEventListener('click', () => { audio.play('click'); showOverlay('scr-settings', true); });
   $('btn-howto').addEventListener('click', () => { audio.play('click'); showOverlay('scr-howto', true); });
-  $('btn-season').addEventListener('click', () => { audio.play('click'); renderSeason(); social.open('daily'); });
+  $('btn-season').addEventListener('click', () => { audio.play('click'); renderSeason(); renderRanked(); social.open('daily'); });
   $('btn-season-close').addEventListener('click', () => showOverlay('scr-season', false));
   $('btn-howto-close').addEventListener('click', () => showOverlay('scr-howto', false));
   $('btn-settings-close').addEventListener('click', () => showOverlay('scr-settings', false));
-  for (const id of ['scr-howto', 'scr-settings', 'scr-season', 'scr-report', 'scr-rooms']) {
+  for (const id of CLOSABLE) {
     $(id).addEventListener('click', (e) => { if (e.target === $(id)) showOverlay(id, false); });
   }
   const bindRange = (id: string, key: 'master' | 'music' | 'sfx') => {
@@ -1157,20 +1386,23 @@ async function boot(): Promise<void> {
 
   /** The keys in the panel and the on-screen cheat sheet both follow the player's bindings. */
   function applyKeys(): void {
-    input.binds = { ...DEFAULT_KEYS, ...settings.keys };
+    input.binds = resolveKeys(settings.keys);
     const k = input.binds;
     const l = keyLabel;
     $('key-binds').innerHTML = ACTIONS.map((a) => `<button type="button" class="bind" data-act="${a.id}"><span>${a.label}</span><kbd>${escapeHtml(l(k[a.id]))}</kbd></button>`).join('');
     $('key-hints').innerHTML =
       `<div class="kh-row"><kbd>${l(k.left)}${l(k.right)}</kbd> move <kbd>${l(k.jet)}</kbd> jet <kbd>LMB</kbd> fire <kbd>RMB</kbd> knife</div>` +
-      `<div class="kh-row"><kbd>${l(k.emote)}</kbd> sticker <kbd>${l(k.chat)}</kbd> chat <kbd>1-4</kbd> quick sticker <kbd>${l(k.fire)}</kbd> fire <kbd>${l(k.melee)}</kbd> knife <kbd>${l(k.grenade)}</kbd> nade <kbd>${l(k.swap)}</kbd> swap <kbd>${l(k.reload)}</kbd> reload</div>`;
+      `<div class="kh-row"><kbd>${l(k.emote)}</kbd> sticker <kbd>${l(k.chat)}</kbd> chat <kbd>1-4</kbd> quick sticker <kbd>${l(k.fire)}</kbd> fire <kbd>${l(k.melee)}</kbd> knife <kbd>${l(k.grenade)}</kbd> nade <kbd>${l(k.swap)}</kbd> swap <span class="kh-reload"><kbd>${l(k.reload)}</kbd> reload</span></div>`;
+    document.querySelectorAll<HTMLElement>('kbd[data-key]').forEach((el) => { el.textContent = l(k[el.dataset.key as Action]); });
   }
   applyKeys();
   $('key-binds').addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
     if (!b) return;
     const action = b.dataset.act as Action;
-    b.querySelector('kbd')!.textContent = 'Press a key';
+    applyKeys(); // another one may still be waiting for its key
+    const kbd = $('key-binds').querySelector(`[data-act="${action}"] kbd`)!;
+    kbd.textContent = 'Press a key';
     input.captureKey((code) => {
       if (code) {
         // A key already in use swaps places, so no action is ever left without one.
@@ -1205,27 +1437,21 @@ async function boot(): Promise<void> {
   const inCode = $<HTMLInputElement>('in-code');
   inCode.value = INVITE;
   inCode.addEventListener('input', () => { inCode.value = inCode.value.toUpperCase().replace(/[^A-Z]/g, ''); });
-  $('btn-quick').addEventListener('click', async () => {
-    audio.play('click');
-    saveName();
-    if (await playOn(chosenRegion())) await call(net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
-  });
-  $('btn-duel').addEventListener('click', async () => {
-    audio.play('click');
-    saveName();
-    if (await playOn(chosenRegion())) await call(net.conn?.reducers.duel({ name: nameValue(), dev: DEV }));
-  });
-  $('btn-create').addEventListener('click', async () => {
-    audio.play('click');
-    saveName();
-    if (await playOn(chosenRegion())) await call(net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
-  });
+  const enter = (id: string, go: () => Promise<void> | undefined) => {
+    $(id).addEventListener('click', () => {
+      audio.play('click');
+      saveName();
+      void enterOnce(async () => (await playOn(chosenRegion())) && call(go()));
+    });
+  };
+  enter('btn-quick', () => net.conn?.reducers.quickPlay({ name: nameValue(), dev: DEV }));
+  enter('btn-duel', () => net.conn?.reducers.duel({ name: nameValue(), dev: DEV }));
+  enter('btn-create', () => net.conn?.reducers.createRoom({ name: nameValue(), mode: C.MODE_ARMS, roundSec: C.DEFAULT_ROUND_SEC, dev: DEV }));
   const join = async (code = inCode.value.trim().toUpperCase()) => {
     audio.play('click');
     if (code.length !== 4) { toast('Enter the 4-letter room code'); return false; }
     saveName();
-    if (!(await playOn(regionOfCode(code)))) return false;
-    return call(net.conn?.reducers.joinRoom({ code, name: nameValue(), bot: false }));
+    return enterOnce(async () => (await playOn(regionOfCode(code))) && call(net.conn?.reducers.joinRoom({ code, name: nameValue(), bot: false })));
   };
   $('btn-join').addEventListener('click', () => void join());
   $('btn-browse').addEventListener('click', () => { audio.play('click'); saveName(); rooms.open(); });
@@ -1251,8 +1477,30 @@ async function boot(): Promise<void> {
   $('btn-again').addEventListener('click', startMatch);
   $('btn-to-lobby').addEventListener('click', () => { audio.play('click'); void call(net.conn?.reducers.backToLobby({})); });
   $('btn-switch-team').addEventListener('click', () => { audio.play('click'); void call(net.conn?.reducers.switchTeam({})); });
-  $('btn-leave').addEventListener('click', () => leaveLocal(true));
-  $('btn-end-leave').addEventListener('click', () => leaveLocal(true));
+  /** Leaving friends behind takes a second tap. Alone, or among strangers, one is enough. */
+  for (const id of ['btn-leave', 'btn-end-leave']) {
+    const b = $(id);
+    const label = b.innerHTML;
+    let armed: ReturnType<typeof setTimeout> | null = null;
+    const disarm = () => {
+      if (armed) clearTimeout(armed);
+      armed = null;
+      b.innerHTML = label;
+      b.classList.remove('danger');
+    };
+    b.addEventListener('click', () => {
+      const room = myRoom();
+      const friends = !!room && !room.quick && !room.duel && !watching && roomPlayers().some((p) => !p.isBot && p.connected && p.identity.toHexString() !== net.myKey);
+      if (armed || !friends) {
+        disarm();
+        leaveLocal(true);
+        return;
+      }
+      b.textContent = 'Sure? Leave';
+      b.classList.add('danger');
+      armed = setTimeout(disarm, 3000);
+    });
+  }
   $('btn-addbot').addEventListener('click', () => {
     const room = myRoom();
     if (!room || roomPlayers().length + game.bots.joining >= C.MAX_PLAYERS) return;
@@ -1279,11 +1527,15 @@ async function boot(): Promise<void> {
   window.addEventListener('resize', checkRotate);
   window.addEventListener('orientationchange', () => setTimeout(checkRotate, 200));
   checkRotate();
+  let wakePending = false;
   async function acquireWakeLock(): Promise<void> {
-    if (wakeLock || !('wakeLock' in navigator)) return;
+    if (wakeLock || wakePending || !('wakeLock' in navigator)) return;
+    wakePending = true;
     try {
       wakeLock = await (navigator as unknown as { wakeLock: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock.request('screen');
     } catch { wakeLock = null; }
+    wakePending = false;
+    if (myRoomId === null) releaseWakeLock(); // left while it was being granted
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && myRoomId !== null) { wakeLock = null; void acquireWakeLock(); } });
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);

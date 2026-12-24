@@ -74,6 +74,11 @@ test('the second player replaces the CPU, and the duel ends at the kill target',
   }
   await expect.poll(() => roomState(a), { timeout: 5000 }).toBe(2);
   await expect(b.locator('#scr-board')).toBeVisible();
+  // A duel has no lobby to go back to: the next round follows by itself.
+  for (const p of [a, b]) {
+    await expect(p.locator('#lobby-countdown')).toContainText('Next round');
+    await expect(p.locator('#btn-to-lobby')).toBeHidden();
+  }
 });
 
 test('walking out of a duel ends the round for the one left, who waits again', async ({ browser }) => {

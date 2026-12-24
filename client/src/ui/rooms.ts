@@ -30,6 +30,7 @@ type Listed = RoomListing & { region: string };
 
 export class RoomBrowser {
   private byRegion = new Map<string, RoomListing[]>();
+  private painted = '';
 
   constructor(private d: RoomBrowserDeps) {
     $('room-list').addEventListener('click', (e) => {
@@ -75,7 +76,7 @@ export class RoomBrowser {
   private render(): void {
     const rows = this.visible();
     const playing = rows.reduce((n, r) => n + r.humans, 0);
-    $('browse-live').textContent = playing ? `${playing} playing` : '';
+    $('browse-live').innerHTML = playing ? `${playing}<i> playing</i>` : '';
     $('browse-live').classList.toggle('hidden', playing === 0);
     if ($('scr-rooms').classList.contains('hidden')) return;
 
@@ -87,7 +88,7 @@ export class RoomBrowser {
     const near = (r: Listed) => (lag(r) < 150 ? 1 : 0);
     rows.sort((a, b) => Number(open(b)) - Number(open(a)) || near(b) - near(a) || b.humans - a.humans || gap(a) - gap(b));
     $('rooms-empty').classList.toggle('hidden', rows.length > 0);
-    $('room-list').innerHTML = rows.map((r) => {
+    const html = rows.map((r) => {
       const title = r.duel ? `1v1 Duel · ${escapeHtml(r.hostName)}` : r.quick ? 'Quick Play' : `${escapeHtml(r.hostName)}'s room`;
       const what = r.duel ? `First to ${C.duelKills(r.dev)} · ${MAP_NAMES[r.mapId]}` : [OBJECTIVE_NAMES[r.objective], MAP_NAMES[r.mapId], r.mode !== C.MODE_ARMS ? C.MODE_NAMES[r.mode] : ''].filter(Boolean).join(' · ');
       const who = r.duel ? (r.humans < 2 ? 'Waiting for you' : '1 vs 1') : `${r.humans} ${r.humans === 1 ? 'player' : 'players'}${r.bots ? ` + ${r.bots} CPU` : ''}`;
@@ -97,5 +98,9 @@ export class RoomBrowser {
         `<button type="button" class="btn ghost icon" data-act="watch" data-code="${r.code}" title="Watch" aria-label="Watch ${title}"><svg class="ic"><use href="#i-eye" /></svg></button>` +
         `<button type="button" class="btn secondary" data-act="join" data-code="${r.code}"${full ? ' disabled' : ''}>${full ? 'Full' : 'Join'}</button></li>`;
     }).join('');
+    // Redrawn only on a change: a button swapped out mid-press loses the press.
+    if (html === this.painted) return;
+    this.painted = html;
+    $('room-list').innerHTML = html;
   }
 }

@@ -1,5 +1,5 @@
 // Player settings, saved in localStorage. Volumes are stored by the audio mixer itself.
-import type { Action } from '../game/input';
+import type { Action } from '../game/keys';
 
 export type Quality = 'auto' | 'high' | 'low';
 
@@ -30,7 +30,8 @@ export interface Settings {
 const KEY = 'tl:settings';
 
 export function loadSettings(): Settings {
-  const defaults: Settings = { quality: 'auto', showDebug: false, lefty: false, name: '', quickStickers: [0, 1, 2, 3], shake: 1, particles: 1, colorblind: false, primary: 1, nade: 0, keys: {}, trail: 0, trained: false, region: 'auto' };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const defaults: Settings = { quality: 'auto', showDebug: false, lefty: false, name: '', quickStickers: [0, 1, 2, 3], shake: calm ? 0 : 1, particles: 1, colorblind: false, primary: 1, nade: 0, keys: {}, trail: 0, trained: false, region: 'auto' };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
   } catch {

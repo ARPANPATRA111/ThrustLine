@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#070b18" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="description" content="THRUSTLINE: a jetpack free-for-all over the acid sea of RIG-7." />
-    <meta property="og:title" content="THRUSTLINE · Jetpack free-for-all" />
-    <meta property="og:description" content="Join my room and fight over the acid sea of RIG-7. Up to 12 players, right in your browser." />
+    <meta name="description" content="THRUSTLINE: a free jetpack arena shooter in your browser. Five maps, free-for-all, teams, Capture the Flag, King of the Hill and 1v1 duels." />
+    <meta property="og:title" content="THRUSTLINE · Jetpack arena shooter" />
+    <meta property="og:description" content="Join my room for a jetpack shootout. Up to 12 players, right in your browser." />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>THRUSTLINE</title>
@@ -69,7 +69,7 @@
     <section id="scr-loading" class="screen center menu-screen">
       <div class="load-wrap">
         <div class="logo"><span class="logo-a">THRUST</span><span class="logo-b">LINE</span></div>
-        <p class="tagline">RIG-7 · JETPACK FREE-FOR-ALL</p>
+        <p class="tagline">JETPACK ARENA SHOOTER</p>
         <div class="bar"><div id="load-bar"></div></div>
         <p id="load-text" class="muted small">Generating sprites…</p>
         <button id="btn-tap" class="btn primary xl hidden"><svg class="ic"><use href="#i-play" /></svg><span id="tap-label">Tap to start</span></button>
@@ -82,7 +82,7 @@
       <div class="home-grid">
         <div class="hero">
           <div class="logo"><span class="logo-a">THRUST</span><span class="logo-b">LINE</span></div>
-          <p class="tagline">RIG-7 · JETPACK FREE-FOR-ALL</p>
+          <p class="tagline">JETPACK ARENA SHOOTER</p>
           <ul class="chips">
             <li><svg class="ic"><use href="#i-jet" /></svg>Jetpack combat</li>
             <li><svg class="ic"><use href="#i-users" /></svg>Up to 12 players</li>
@@ -99,7 +99,7 @@
             <input id="in-name" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Callsign" />
             <button id="btn-dice" class="btn ghost icon" title="Random callsign" aria-label="Random callsign"><svg class="ic"><use href="#i-dice" /></svg></button>
           </div>
-          <div id="train-hint" class="train-hint hidden"><span>New here? Learn the controls in a two-minute round against easy CPUs.</span><button id="btn-train-hint" class="btn secondary sm">Try it</button></div>
+          <div id="train-hint" class="train-hint hidden"><span>New here? Learn the controls in a short round against easy CPUs.</span><button id="btn-train-hint" class="btn secondary sm">Try it</button></div>
           <button id="btn-quick" class="btn primary xl"><svg class="ic"><use href="#i-bolt" /></svg>Quick Play</button>
           <div class="btn-pair">
             <button id="btn-duel" class="btn secondary lg"><svg class="ic"><use href="#i-duel" /></svg>1v1 Duel</button>
@@ -142,11 +142,13 @@
           <ul id="lobby-players" class="plist"></ul>
           <p id="lobby-lag" class="muted small hidden"></p>
           <label id="tog-listed" class="tog listed-tog hidden" title="Anyone can find and join a public room from Browse rooms"><input id="chk-listed" type="checkbox" /><span class="sw"></span><svg class="ic"><use href="#i-globe" /></svg><span id="listed-label">Public room</span></label>
-          <button id="btn-invite-friends" class="btn ghost sm hidden"><svg class="ic"><use href="#i-friend" /></svg>Invite friends</button>
-          <button id="btn-switch-team" class="btn secondary sm hidden"><svg class="ic"><use href="#i-swap" /></svg>Switch team</button>
-          <div id="bot-row" class="bot-row">
-            <button id="btn-addbot" class="btn ghost sm"><svg class="ic"><use href="#i-cpu" /></svg>Add CPU</button>
-            <button id="btn-rmbot" class="btn ghost sm"><svg class="ic"><use href="#i-close" /></svg>Remove</button>
+          <div class="player-tools">
+            <button id="btn-invite-friends" class="btn ghost sm hidden"><svg class="ic"><use href="#i-friend" /></svg><span>Invite<i> friends</i></span></button>
+            <button id="btn-switch-team" class="btn secondary sm hidden"><svg class="ic"><use href="#i-swap" /></svg><span><i>Switch </i>team</span></button>
+            <div id="bot-row" class="bot-row">
+              <button id="btn-addbot" class="btn ghost sm"><svg class="ic"><use href="#i-cpu" /></svg><span>Add<i> CPU</i></span></button>
+              <button id="btn-rmbot" class="btn ghost sm" aria-label="Remove a CPU player"><svg class="ic"><use href="#i-close" /></svg><span>Remove</span></button>
+            </div>
           </div>
         </div>
         <div class="card settings-card">
@@ -209,6 +211,16 @@
         <div id="team-score" class="team-score hidden"></div>
         <div id="hill-chip" class="hill-chip hidden"></div>
         <div class="netstat"><span id="net-ping" class="ping good"><svg class="ic"><use href="#i-wifi" /></svg><b>--</b><i>ms</i></span><span id="net-fps"><b>--</b><i>FPS</i></span></div>
+        <div id="duel-wait" class="duel-wait hidden"><b>Looking for an opponent</b><small>Warm up against a CPU until someone joins.</small></div>
+        <!-- Announcements stack here, under whatever the match is showing above. -->
+        <div id="tc-lane" class="tc-lane">
+          <div id="banner" class="banner"></div>
+          <div id="notice" class="notice-line"></div>
+        </div>
+      </div>
+      <div class="hud-left">
+        <ol id="training" class="training hidden"></ol>
+        <div id="debug" class="debug hidden"></div>
       </div>
       <div class="hud-tr">
         <ol id="mini-board" class="mini-board"></ol>
@@ -225,8 +237,6 @@
       <div id="vignette" class="vignette"></div>
       <div id="frenzy-tint" class="frenzy-tint"></div>
       <div id="dmg-arc" class="dmg-arc"></div>
-      <div id="banner" class="banner"></div>
-      <div id="notice" class="notice-line"></div>
       <!-- Desktop-only cheat sheet: tiny, in the bottom-left corner, never over the play area. -->
       <div id="key-hints" class="key-hints" aria-hidden="true"></div>
       <div id="touch" class="touch hidden">
@@ -239,7 +249,6 @@
           <button data-act="melee" class="tbtn b-knife" aria-label="Knife"><svg class="ic"><use href="#i-knife" /></svg></button>
         </div>
       </div>
-      <div id="debug" class="debug hidden"></div>
       <div id="spec-bar" class="spec-bar">
         <button id="btn-spec-prev" class="icon-btn" aria-label="Previous player"><svg class="ic"><use href="#i-back" /></svg></button>
         <span><small>WATCHING</small><b id="spec-name">-</b><i id="spec-info"></i></span>
@@ -247,8 +256,6 @@
         <button id="btn-spec-leave" class="btn ghost sm">Leave</button>
       </div>
       <button id="btn-skip-killcam" class="btn ghost sm skip-killcam hidden">Skip killcam</button>
-      <ol id="training" class="training hidden"></ol>
-      <div id="duel-wait" class="duel-wait hidden"><b>Looking for an opponent</b><small>Warm up against a CPU until someone joins.</small></div>
     </section>
 
     <!-- Respawn overlay -->
@@ -316,12 +323,18 @@
     <!-- Scoreboard (Tab) and round end -->
     <section id="scr-board" class="overlay center hidden">
       <div class="board-card card">
-        <div id="winner" class="winner hidden"><svg class="ic"><use href="#i-trophy" /></svg><span id="winner-name"></span></div>
-        <h2 id="board-title">SCOREBOARD</h2>
+        <div class="board-head">
+          <div id="winner" class="winner hidden"><svg class="ic"><use href="#i-trophy" /></svg><span id="winner-name"></span></div>
+          <h2 id="board-title">SCOREBOARD</h2>
+        </div>
+        <div id="board-scroll" class="board-scroll">
         <table class="board">
           <thead><tr><th>#</th><th>Player</th><th class="num">Score</th><th class="num">K</th><th class="num">D</th><th class="num">Ping</th></tr></thead>
           <tbody id="board-body"></tbody>
         </table>
+        </div>
+        <div id="rewards" class="rewards hidden" role="status"></div>
+        <div id="board-note" class="board-note"></div>
         <p id="lobby-countdown" class="muted small hidden">Back to the lobby in 12 s</p>
         <div id="end-actions" class="row hidden">
           <button id="btn-again" class="btn primary lg"><svg class="ic"><use href="#i-reload" /></svg>Play again</button>
@@ -349,6 +362,7 @@
     <section id="scr-settings" class="overlay center hidden">
       <div class="card settings-panel">
         <div class="panel-head"><h2>SETTINGS</h2><button id="btn-settings-close" class="btn ghost icon" aria-label="Close"><svg class="ic"><use href="#i-close" /></svg></button></div>
+        <div class="panel-body">
         <div class="settings-grid">
           <label class="slider">Master volume<input id="set-master" type="range" min="0" max="1" step="0.05" /></label>
           <label class="slider">Music<input id="set-music" type="range" min="0" max="1" step="0.05" /></label>
@@ -366,6 +380,7 @@
           <div id="key-binds" class="key-binds"></div>
           <h3>Quick stickers</h3>
           <div id="quick-stickers" class="quick-stickers"></div>
+        </div>
         </div>
       </div>
     </section>
@@ -386,13 +401,13 @@
             <div class="ctl-card">
               <h3>Keyboard &amp; mouse</h3>
               <div class="keys">
-                <div class="kgroup"><div class="krow"><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><small>Move · W fly · S drop</small></div>
+                <div class="kgroup"><div class="krow"><kbd data-key="left">A</kbd><kbd data-key="down">S</kbd><kbd data-key="right">D</kbd></div><small>Left · Drop · Right</small></div>
                 <div class="kgroup"><div class="mouse"><span class="lmb"></span><span class="rmb"></span></div><small>Aim · Left fire · Right knife</small></div>
-                <div class="kgroup"><div class="krow"><kbd>E</kbd><kbd>R</kbd></div><small>Fire · Knife</small></div>
-                <div class="kgroup"><div class="krow"><kbd>Q</kbd><kbd>C</kbd><kbd>G</kbd><kbd>F</kbd><kbd>T</kbd></div><small>Sticker · Chat · Grenade · Swap · Reload</small></div>
-                <div class="kgroup"><div class="krow"><kbd class="wide">Space</kbd></div><small>Jetpack (tap = hop)</small></div>
+                <div class="kgroup"><div class="krow"><kbd data-key="fire">E</kbd><kbd data-key="melee">T</kbd><kbd data-key="reload">R</kbd></div><small>Fire · Knife · Reload</small></div>
+                <div class="kgroup"><div class="krow"><kbd data-key="grenade">G</kbd><kbd data-key="swap">F</kbd><kbd data-key="emote">Q</kbd><kbd data-key="chat">C</kbd></div><small>Grenade · Swap · Sticker · Chat</small></div>
+                <div class="kgroup"><div class="krow"><kbd data-key="jet">W</kbd><kbd class="wide">Space</kbd></div><small>Jetpack (tap = hop)</small></div>
               </div>
-              <small class="muted">Keys can be changed in Settings. Number keys 1 to 4 send a sticker. Gamepads work too: left stick moves, right stick aims, RT fires, A or LB jets, RB throws, LT knife, X reloads, Y swaps, B emotes.</small>
+              <small class="muted">Keys can be changed in Settings. Number keys 1 to 4 send a sticker. Gamepads work too: left stick moves, right stick aims, RT fires, A or LB jets, RB throws, LT knife, X reloads, Y swaps, B emotes, Start pauses, and the D-pad moves through menus and loadouts.</small>
             </div>
             <div class="ctl-card">
               <h3>Touch (landscape)</h3>
@@ -412,16 +427,17 @@
           <div class="rule-cards">
             <div class="rule"><svg class="ic c-red"><use href="#i-skull" /></svg><b>+100</b><span>Eliminate a player</span></div>
             <div class="rule"><img data-icon="flag" alt="" /><b>+300</b><span>Bring the enemy flag home</span></div>
+            <div class="rule"><svg class="ic c-cyan"><use href="#i-target" /></svg><b>+10 / s</b><span>Hold the hill alone</span></div>
             <div class="rule"><svg class="ic c-gold"><use href="#i-crown" /></svg><b>+50</b><span>Stop a gold bounty (3-kill streak)</span></div>
             <div class="rule"><svg class="ic c-acid"><use href="#i-acid" /></svg><b>−50</b><span>Die to acid or your own grenade</span></div>
-            <div class="rule"><svg class="ic c-red"><use href="#i-bolt" /></svg><b>FRENZY</b><span>Last minute: 1.5× damage, 2× fuel</span></div>
+            <div class="rule"><svg class="ic c-red"><use href="#i-bolt" /></svg><b>FRENZY</b><span>Last minute: 1.5× damage</span></div>
             <div class="rule"><img data-icon="pk0" alt="" /><b>+50 HP</b><span>Health pack</span></div>
-            <div class="rule"><img data-icon="pk1" alt="" /><b>Ammo</b><span>Refills your reserve</span></div>
-            <div class="rule"><img data-icon="pk2" alt="" /><b>+1 grenade</b><span>Grenade crate</span></div>
+            <div class="rule"><img data-icon="pk1" alt="" /><b>Ammo</b><span>Refills your reserve, when ammo is limited</span></div>
+            <div class="rule"><img data-icon="pk2" alt="" /><b>+1 grenade</b><span>Crate, when ammo is limited</span></div>
             <div class="rule"><img data-icon="nade1" alt="" /><b>Impact</b><span>Bursts on contact, up to 80</span></div>
             <div class="rule"><img data-icon="nade2" alt="" /><b>EMP</b><span>No jetpack for 3 s, jumps still work</span></div>
             <div class="rule"><img data-icon="pk3" alt="" /><b>+50 shield</b><span>Soaks damage before HP</span></div>
-            <div class="rule"><img data-icon="pk4" alt="" /><b>Airdrop</b><span>Railgun: 3 piercing shots</span></div>
+            <div class="rule"><img data-icon="pk4" alt="" /><b>Airdrop</b><span>A railgun or a rocket launcher</span></div>
             <div class="rule"><svg class="ic c-cyan"><use href="#i-jet" /></svg><b>Blast-jump</b><span>Shotgun recoil &amp; blasts launch you</span></div>
           </div>
         </div>

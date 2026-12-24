@@ -27,8 +27,9 @@ export class EmoteWheel {
     const n = names.length;
     wheel.innerHTML = names.map((name, i) => {
       const a = -90 + (360 / n) * i;
+      const [x, y] = [Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)].map((v) => v.toFixed(3));
       const face = images ? `<img src="${images[i]}" alt="" draggable="false">` : `<span>${name}</span>`;
-      return `<button type="button" data-emote="${i}" role="menuitem" aria-label="${name}" style="--a:${a}deg"${images ? '' : ' class="text"'}>${face}</button>`;
+      return `<button type="button" data-emote="${i}" role="menuitem" aria-label="${name}" style="--a:${a}deg;--x:${x};--y:${y}"${images ? '' : ' class="text"'}>${face}</button>`;
     }).join('') + '<span class="ew-label"></span>';
     this.items = [...wheel.querySelectorAll<HTMLButtonElement>('button[data-emote]')];
     this.label = wheel.querySelector('.ew-label')!;
@@ -87,9 +88,10 @@ export class EmoteWheel {
     this.wheel.classList.remove('hidden');
     this.button.classList.add('on');
     // Keep the whole wheel on screen, however close to an edge the button sits.
-    const r = this.wheel.offsetWidth / 2 + 6;
-    const cx = Math.min(Math.max(x, r), window.innerWidth - r);
-    const cy = Math.min(Math.max(y, r), window.innerHeight - r);
+    const rx = this.wheel.offsetWidth / 2 + 6;
+    const ry = this.wheel.offsetHeight / 2 + 6;
+    const cx = Math.min(Math.max(x, rx), window.innerWidth - rx);
+    const cy = Math.min(Math.max(y, ry), window.innerHeight - ry);
     this.wheel.style.left = `${Math.round(cx)}px`;
     this.wheel.style.top = `${Math.round(cy)}px`;
     this.highlight(-1);
